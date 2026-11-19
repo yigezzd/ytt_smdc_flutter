@@ -40,10 +40,11 @@ class Constant {
   static const String billNoMax = 'billnomax';
 
   /// 登录返回 role 折扣权限上限（对齐 smdcapp LoginModel role 处理）
-  static const String monthDiscountAmt = 'monthdiscountamt'; // 每月折免总金额上限
-  static const String proDiscount = 'prodiscount';           // 菜品打折单次打折上限
-  static const String orderDiscount = 'orderdiscount';       // 订单打折单次打折上限
-  static const String proGiveAmt = 'progiveamt';             // 菜品单次赠送上限
+  static const String monthDiscountAmt = 'monthdiscountamt';   // 每月折免总金额上限
+  static const String proDiscount = 'prodiscount';             // 菜品打折单次打折上限
+  static const String orderDiscount = 'orderdiscount';         // 订单打折单次打折上限
+  static const String orderOnceDiscount = 'orderoncediscount'; // 订单单次减免上限
+  static const String proGiveAmt = 'progiveamt';               // 菜品单次赠送上限
 
   /// 商业模式相关存储 key（对齐 smdcapp SpUtils STORE_MODEL_3）
   static const String storeMode = 'store_mode'; // 当前商业模式：1=快餐 2=正餐

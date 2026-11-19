@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_deer/components/app_update_dialog.dart';
 import 'package:flutter_deer/components/confirm_dialog.dart';
 import 'package:flutter_deer/net/connection_manager.dart';
 import 'package:flutter_deer/net/http_api.dart';
@@ -12,6 +13,7 @@ import 'package:flutter_deer/pages/login/login_router.dart';
 import 'package:flutter_deer/res/constant.dart';
 import 'package:flutter_deer/res/resources.dart';
 import 'package:flutter_deer/routers/fluro_navigator.dart';
+import 'package:flutter_deer/service/app_update_service.dart';
 import 'package:flutter_deer/service/cash_recon_service.dart';
 import 'package:flutter_deer/util/params_sp_utils.dart';
 import 'package:flutter_deer/util/file_log_writer.dart';
@@ -60,6 +62,7 @@ class _LoginPageState extends State<LoginPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
           overlays: [SystemUiOverlay.top, SystemUiOverlay.bottom]);
+      _checkAppUpdate();
     });
     // 恢复记住密码相关状态
     _rememberPwd = SpUtil.getBool(Constant.rememberPwdEnabled) ?? false;
@@ -273,6 +276,8 @@ class _LoginPageState extends State<LoginPage> {
             Constant.proDiscount, double.tryParse(role['prodiscount']?.toString() ?? '') ?? 0);
         SpUtil.putDouble(
             Constant.orderDiscount, double.tryParse(role['orderdiscount']?.toString() ?? '') ?? 0);
+        SpUtil.putDouble(Constant.orderOnceDiscount,
+            double.tryParse(role['orderoncediscount']?.toString() ?? '') ?? 0);
         SpUtil.putDouble(
             Constant.proGiveAmt, double.tryParse(role['progiveamt']?.toString() ?? '') ?? 0);
       }
@@ -1029,16 +1034,43 @@ class _LoginPageState extends State<LoginPage> {
     _saveCredentials();
   }
 
+  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（保留前导零）
+  static const _kFullVersion = String.fromEnvironment('FULL_VERSION');
+
   /// 动态加载版本号
   Future<void> _loadAppVersion() async {
     try {
       final info = await PackageInfo.fromPlatform();
       final build = info.buildNumber;
       _buildNumber = build;
-      _appVersion = build.isNotEmpty ? '${info.version}.$build' : info.version;
+      _appVersion = _kFullVersion.isNotEmpty
+          ? _kFullVersion
+          : (build.isNotEmpty ? '${info.version}.$build' : info.version);
       if (mounted) {
         setState(() {});
       }
     } catch (_) {}
+  }
+
+  /// 登录页检查更新（对齐 smdcapp LoginActivity.checkVersion）
+  ///
+  /// 三种方式由服务端字段控制：
+  /// - isnewaccountver != 1：不提示，仅在登录后设置内手动更新
+  /// - isnewaccountver == 1 且 forceupdate == 0：提示但可跳过
+  /// - isnewaccountver == 1 且 forceupdate == 1：提示且强制更新
+  Future<void> _checkAppUpdate() async {
+    try {
+      final AppVersionInfo? info = await AppUpdateService.checkVersion();
+      if (!mounted || info == null || !info.promptOnLogin) {
+        return;
+      }
+      // 已登录跳转后不再弹出（登录页可能仍在路由栈中）
+      if (ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      await AppUpdateDialog.show(context, info);
+    } catch (_) {
+      // 检查失败静默处理，不阻塞登录
+    }
   }
 }

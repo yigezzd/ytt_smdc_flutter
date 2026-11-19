@@ -488,6 +488,16 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
 
     // R17/R78：低消按菜品 minsaleflag 过滤后本地重算，
     // 关闭“计入低消”的菜品不再计入，同时兼容服务端配置变更
+    await _recalcLowAmt();
+    _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
+  }
+
+  /// 按明细当前实收（rramt，会员价/促销折后）重算低消差
+  ///
+  /// 低消基数必须与展示、上传使用同一口径（对齐 smdcapp PriceEngine.calculateOrderSummaryFull）。
+  /// 会员价录入后菜品实收变小、低消差随之增大；若上传主单仍带折前基数算出的
+  /// 低消/应收，服务端桌台金额会与结账页重算结果不一致，结账时误报“订单金额已更新”。
+  Future<void> _recalcLowAmt() async {
     bool hasMinSaleFlag = false;
     double lowBase = 0;
     for (final Map<String, dynamic> b in _detailList) {
@@ -502,14 +512,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     }
     if (hasMinSaleFlag) {
       _lowAmt = await _calcLocalLowAmt(lowBase);
-      _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
     } else if (_lowAmt == 0) {
-      final double saleMoney = _round2(_dishAmt - _disAmt);
-      final double localLow = await _calcLocalLowAmt(saleMoney);
-      if (localLow > 0) {
-        _lowAmt = localLow;
-        _payAmt = _round2(_payAmt + localLow);
-      }
+      final double localLow = await _calcLocalLowAmt(_round2(_dishAmt - _disAmt));
+      if (localLow > 0) _lowAmt = localLow;
     }
   }
 
@@ -1434,6 +1439,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       if (await _pruneInvalidFullGiftRows()) {
         _applyMemberPricing();
       }
+
+      // 会员价/退菜等改变菜品实收后，必须按折后基数重算低消差再上传
+      // （对齐 smdcapp updateMember → calculateOrderSummaryFull）：
+      // 否则服务端 tmp.amt 与结账页重算金额不一致，结账误报“订单金额已更新”
+      await _recalcLowAmt();
+      _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
 
       // 本次上传明细：当前明细 + 待删除行（deleteflag=1，服务端按 onlyid 删除）
       final List<Map<String, dynamic>> uploadDetailList =
@@ -2462,6 +2473,17 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       return;
     }
     if (!mounted) return;
+    // 每月折免总金额超限时要求经理授权（对齐 PC PosDiscountViewModel CheckUserDec）
+    if (discount <= 99 && AuthLimitUtils.monthDiscountAmtLimit > 0) {
+      if (!await AuthLimitUtils.ensureMonthQuota(
+        context,
+        title: '整单折扣',
+        amt: _calcOrderDiscountAmt(discount),
+      )) {
+        return;
+      }
+      if (!mounted) return;
+    }
     // 对齐 smdcapp changeDiscount(pos=-1)：逐行 updataDis，跳过不可打折/已退/已赠/团购行
     int skipped = 0;
     for (final Map<String, dynamic> item in _detailList) {
@@ -2526,6 +2548,31 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     item['updateflag'] = 1;
     _calcDownMemberPrice(item, _member);
     return true;
+  }
+
+  /// 整单折扣产生的折让总金额（与 _applyDishDiscount 跳过条件、取整口径一致，
+  /// 供每月折免总金额校验）
+  double _calcOrderDiscountAmt(double discount) {
+    if (discount > 99) return 0;
+    double amt = 0;
+    for (final Map<String, dynamic> item in _detailList) {
+      final int presentflag = _toInt(item['presentflag']);
+      final int tpdishflag = _toInt(item['tpdishflag']);
+      final bool skipDsc = (_toInt(item['dscflag']) == 0 && tpdishflag != 1) ||
+          (tpdishflag == 1 && _toInt(item['tpdscflag']) == 0);
+      if (skipDsc ||
+          _toDouble(item['subqty']) > 0 ||
+          presentflag == 2 ||
+          presentflag == 1 ||
+          _toInt(item['douyinflag']) == 1) {
+        continue;
+      }
+      final double sellprice = _toDouble(item['sellprice']);
+      final double qty = _toDouble(item['qty']);
+      final double newRramt = _round2(_round2(sellprice * discount / 100) * qty);
+      amt += sellprice * qty - newRramt;
+    }
+    return _round2(amt);
   }
 
   // ─────── 整单赠送（对齐 smdcapp showGiveAllPop → SingleGivePopup） ───────
@@ -3041,6 +3088,10 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             zcOnlyIds.contains(r['onlyid']?.toString() ?? ''));
         // 剩余明细价格按会员/促销重算后再取快照，保证老桌上传金额与展示一致
         _applyMemberPricing();
+        // 剩余菜品可能低于低消标准，重算低消差后再上传老桌主单
+        // （对齐 smdcapp getZcOutDishes → calculateOrderSummaryFull）
+        await _recalcLowAmt();
+        _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
         outRemain = _detailList
             .map((Map<String, dynamic> r) =>
                 Map<String, dynamic>.from(r)..['updateflag'] = 1)

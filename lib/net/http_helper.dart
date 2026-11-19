@@ -433,10 +433,14 @@ String _formatNow() {
 
 /// 复刻 smdcapp NetInterceptor + EncryptKey 逻辑：
 /// 追加公共参数 + url_info，并按 key 字典序拼接后计算 HMAC-MD5 签名（大写）。
+///
+/// [sidOverride] 用于个别接口按指定 sid 查询（如 checkUserDec 需要命中
+/// sys_user 行所属 sid：总部账号数据存于 spid 下，门店账号存于门店 id 下）。
 Future<Map<String, dynamic>> _buildSignedParams(
   Map<String, dynamic> formData,
-  String fullUrl,
-) async {
+  String fullUrl, {
+  String? sidOverride,
+}) async {
   final Map<String, dynamic> all = <String, dynamic>{};
   formData.forEach((key, value) {
     all[key] = value?.toString() ?? '';
@@ -460,6 +464,9 @@ Future<Map<String, dynamic>> _buildSignedParams(
       spid = storeMap['spid']?.toString() ?? '0';
     }
   } catch (_) {}
+  if (sidOverride != null && sidOverride.isNotEmpty) {
+    sid = sidOverride;
+  }
   String operid = '0';
   String opername = '';
   try {
@@ -529,6 +536,7 @@ Future<Map<String, dynamic>> requestForm(
   Map<String, dynamic> formData, {
   bool showError = true,
   bool masterDevice = false,
+  String? sidOverride,
 }) async {
   final String baseUrl = ConnectionManager.resolveBaseUrl(masterDevice: masterDevice);
   String fullUrl = url.startsWith('http') ? url : '$baseUrl$url';
@@ -537,7 +545,8 @@ Future<Map<String, dynamic>> requestForm(
   fullUrl = parsed.replace(path: parsed.path.replaceAll(RegExp('/{2,}'), '/')).toString();
 
   // 追加公共参数并计算签名
-  final Map<String, dynamic> signedData = await _buildSignedParams(formData, fullUrl);
+  final Map<String, dynamic> signedData =
+      await _buildSignedParams(formData, fullUrl, sidOverride: sidOverride);
 
   final Stopwatch stopwatch = Stopwatch()..start();
   try {

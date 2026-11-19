@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_deer/db/dao/reason_info_dao.dart';
 import 'package:flutter_deer/util/params_sp_utils.dart';
+import 'package:flutter_deer/util/toast_utils.dart';
 import 'package:flutter_deer/util/user_helper.dart';
 
 /// 品牌红
@@ -98,15 +99,11 @@ class _ReducePaySheetState extends State<ReducePaySheet> {
     final String text = _amountController.text.trim();
     final double? amount = double.tryParse(text);
     if (amount == null || amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('减免金额必须大于0'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('减免金额必须大于0');
       return;
     }
     if (amount > widget.dsMoney) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('减免金额不能大于待收金额'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('减免金额不能大于待收金额');
       return;
     }
     // 对齐 smdcapp：原因 = 手输原因 + 选中原因（逗号拼接）
@@ -118,9 +115,7 @@ class _ReducePaySheetState extends State<ReducePaySheet> {
     final String remark = parts.join(',');
     // 后台要求减免原因必填时必须选择/输入原因
     if (_reasonRequired && remark.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请选择减免原因'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请选择减免原因');
       return;
     }
     Navigator.of(context).pop(ReducePayResult(amount: amount, remark: remark));

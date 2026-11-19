@@ -37,11 +37,13 @@ import 'package:flutter_deer/util/table_concurrency_guard.dart';
 import 'package:flutter_deer/util/table_data_utils.dart';
 import 'package:flutter_deer/util/promotion_helper.dart';
 import 'package:flutter_deer/util/amount_calc_utils.dart';
+import 'package:flutter_deer/util/auth_limit_utils.dart';
 import 'package:flutter_deer/util/aux_business_service.dart';
 import 'package:flutter_deer/util/coupon_amount_utils.dart';
 import 'package:flutter_deer/util/order_price_calc.dart';
 import 'package:flutter_deer/util/params_sp_utils.dart';
 import 'package:flutter_deer/util/print_service.dart';
+import 'package:flutter_deer/util/user_helper.dart';
 import 'package:sp_util/sp_util.dart';
 
 /// 品牌红
@@ -408,6 +410,9 @@ class _SettlePageState extends State<SettlePage> {
       'rate': 1.0,
       'rramt': roundAmt,
       'changeamt': 0.0,
+      // 服务端按 operid 累计每月折免总金额
+      'operid': UserHelper.getUserid(),
+      'opername': UserHelper.getName(),
     });
     // 抹零抵扣后，顾客实际需付金额减少（对齐 smdcapp hasMoney += bzmlPrice）
     _hasMoney = AmountCalcUtils.add(_hasMoney, roundAmt);
@@ -1258,6 +1263,10 @@ class _SettlePageState extends State<SettlePage> {
       Toast.show('减免金额不能大于待收金额');
       return;
     }
+    // 订单单次减免 / 每月折免总金额校验（对齐 PC PayRemoveZeroViewModel）：
+    // 超出角色免密额度时需经理授权，授权通过后继续
+    if (!await AuthLimitUtils.ensureReduceAmt(context, amt: reduceAmt)) return;
+    if (!mounted) return;
     _salePayWayList.add(<String, dynamic>{
       'saleid': widget.saleid,
       'payid': '06',
@@ -1266,6 +1275,9 @@ class _SettlePageState extends State<SettlePage> {
       'rate': 1.0,
       'rramt': reduceAmt,
       'changeamt': 0.0,
+      // 服务端按 operid 累计每月折免总金额（对齐 PC 授权减免记到操作人）
+      'operid': UserHelper.getUserid(),
+      'opername': UserHelper.getName(),
       // 减免原因仅本地保留，上传前剔除，汇总进主表 operremark（对齐 smdcapp）
       'reduceRemark': result.remark,
     });

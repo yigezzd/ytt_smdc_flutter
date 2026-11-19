@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_deer/db/dao/reason_info_dao.dart';
 import 'package:flutter_deer/pages/order/order_repository.dart';
 import 'package:flutter_deer/util/params_sp_utils.dart';
+import 'package:flutter_deer/util/toast_utils.dart';
 import 'package:flutter_deer/util/user_helper.dart';
 
 /// 品牌红
@@ -145,9 +146,7 @@ class _DishDiscountSheetState extends State<DishDiscountSheet> {
     }
     final double? discount = double.tryParse(text);
     if (discount == null || discount <= 0 || discount > 100) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('输入的折扣只能是1~100'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('输入的折扣只能是1~100');
       return;
     }
     // R49：后台要求打折原因必填时必须选择/输入原因（不打折除外）
@@ -155,9 +154,7 @@ class _DishDiscountSheetState extends State<DishDiscountSheet> {
         _reasonRequired &&
         _selectedReason.isEmpty &&
         _reasonTextController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请选择打折原因'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请选择打折原因');
       return;
     }
     final String reason = _reasonTextController.text.trim().isNotEmpty
@@ -704,16 +701,12 @@ class _DishChangePriceSheetState extends State<DishChangePriceSheet> {
   void _confirm() {
     final String text = _controller.text.trim();
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请输入价格'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请输入价格');
       return;
     }
     final double? price = double.tryParse(text);
     if (price == null || price <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('价格必须大于0'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('价格必须大于0');
       return;
     }
     Navigator.of(context).pop(price);
@@ -918,9 +911,7 @@ class _DishRemarkSheetState extends State<DishRemarkSheet> {
     final String text = _controller.text.trim();
     // 后台要求菜品备注必填时必须选择/输入（对齐 smdcapp ProductRemarkPopup2 typeid=06）
     if (ParamsSpUtils.isRemarkMust('06') && text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请选择或填写备注原因'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请选择或填写备注原因');
       return;
     }
     Navigator.of(context).pop(text);
@@ -1176,18 +1167,11 @@ class _DishGiveSheetState extends State<DishGiveSheet> {
       final String numText = _numController.text.trim();
       final double? parsed = double.tryParse(numText);
       if (parsed == null || parsed <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('赠送数量必须大于0'), duration: Duration(seconds: 1)),
-        );
+        Toast.show('赠送数量必须大于0');
         return;
       }
       if (parsed > widget.maxNum) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('赠送数量不能超过${widget.maxNum}'),
-            duration: const Duration(seconds: 1),
-          ),
-        );
+        Toast.show('赠送数量不能超过${widget.maxNum}');
         return;
       }
       num = parsed;
@@ -1197,12 +1181,7 @@ class _DishGiveSheetState extends State<DishGiveSheet> {
         : _selectedReason;
     // R50：后台要求赠送原因必填时必须选择/输入原因
     if (ParamsSpUtils.isRemarkMust('04') && remark.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(widget.isGive ? '请选择取消原因' : '请选择赠送原因'),
-          duration: const Duration(seconds: 1),
-        ),
-      );
+      Toast.show(widget.isGive ? '请选择取消原因' : '请选择赠送原因');
       return;
     }
     Navigator.of(context).pop(GiveResult(remark: remark, num: num));
@@ -1607,12 +1586,7 @@ class _DishBagSheetState extends State<DishBagSheet> {
                         }
                         final double? price = double.tryParse(text);
                         if (price == null || price < 0) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('打包费格式错误'),
-                              duration: Duration(seconds: 1),
-                            ),
-                          );
+                          Toast.show('打包费格式错误');
                           return;
                         }
                         Navigator.of(context).pop(price);
@@ -1693,16 +1667,12 @@ class _DishRenameSheetState extends State<DishRenameSheet> {
   void _confirm() {
     final String name = _nameController.text.trim();
     if (name.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('名称不能为空'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('名称不能为空');
       return;
     }
     final double? price = double.tryParse(_priceController.text.trim());
     if (price == null || price <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('价格必须大于0'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('价格必须大于0');
       return;
     }
     Navigator.of(context).pop(RenameResult(name: name, price: price));
@@ -2409,9 +2379,7 @@ class _DishReturnSheetState extends State<DishReturnSheet> {
     }
     // 后台要求退菜原因必填时不能直接确认
     if (ParamsSpUtils.isRemarkMust('02') && sb.toString().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请选择退菜原因'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请选择退菜原因');
       return;
     }
     Navigator.pop(
@@ -2516,25 +2484,19 @@ class _ReweighSheetState extends State<ReweighSheet> {
       if (text.isEmpty) continue;
       double? weight = double.tryParse(text);
       if (weight == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('重量格式错误'), duration: Duration(seconds: 1)),
-        );
+        Toast.show('重量格式错误');
         return;
       }
       // 对齐 smdcapp ReweighPopup: 最大数量 999.999
       if (weight > 999.999) weight = 999.999;
       if (weight <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('重量需大于0'), duration: Duration(seconds: 1)),
-        );
+        Toast.show('重量需大于0');
         return;
       }
       results.add(ReweighResult(i, weight));
     }
     if (results.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请输入新的重量'), duration: Duration(seconds: 1)),
-      );
+      Toast.show('请输入新的重量');
       return;
     }
     Navigator.of(context).pop(results);

@@ -19,6 +19,8 @@
     <string>"聚客美滋滋"请求在您使用期间获取您的相册权限</string>
     <key>NSMicrophoneUsageDescription</key>
     <string>需要使用麦克风进行语音识别录入商品信息</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>"聚客美滋滋"需要访问本地网络，用于连接店内主设备与消息推送服务</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<!-- 允许 http 明文请求（主设备模式连 http://192.168.x.x 局域网接口；上架前建议收紧为 NSAllowsLocalNetworking） -->
@@ -27,8 +29,6 @@
 	</dict>
 	<key>io.flutter.embedded_views_preview</key>
     <true/>
-	<key>CFBundleDevelopmentRegion</key>
-	<string>en</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>

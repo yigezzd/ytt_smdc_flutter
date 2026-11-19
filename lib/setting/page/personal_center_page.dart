@@ -2,12 +2,14 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_deer/components/app_update_dialog.dart';
 import 'package:flutter_deer/components/confirm_dialog.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
 import 'package:flutter_deer/pages/login/login_router.dart';
 import 'package:flutter_deer/res/constant.dart';
 import 'package:flutter_deer/routers/fluro_navigator.dart';
+import 'package:flutter_deer/service/app_update_service.dart';
 import 'package:flutter_deer/setting/setting_router.dart';
 import 'package:flutter_deer/util/log_upload_utils.dart';
 import 'package:flutter_deer/util/order_log_utils.dart';
@@ -90,10 +92,17 @@ class _PersonalCenterPageState extends State<PersonalCenterPage> {
     }
   }
 
+  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（保留前导零）
+  static const _kFullVersion = String.fromEnvironment('FULL_VERSION');
+
   Future<void> _loadAppVersion() async {
     try {
       final PackageInfo info = await PackageInfo.fromPlatform();
-      _appVersion = 'V${info.version}';
+      final String build = info.buildNumber;
+      final String fullVersion = _kFullVersion.isNotEmpty
+          ? _kFullVersion
+          : (build.isNotEmpty ? '${info.version}.$build' : info.version);
+      _appVersion = 'V$fullVersion';
       if (mounted) {
         setState(() {});
       }
@@ -102,29 +111,15 @@ class _PersonalCenterPageState extends State<PersonalCenterPage> {
     }
   }
 
-  /// 检查版本更新（对齐 smdcapp LoginHttpUtil.getVersion）
+  /// 检查版本更新（对齐 smdcapp LoginHttpUtil.getVersion，用于版本项 NEW 徽章预检）
   Future<void> _checkVersion() async {
     try {
-      final PackageInfo info = await PackageInfo.fromPlatform();
-      final String vcode = info.buildNumber;
-      final result = await request(
-        HttpApi.appCheckVersion,
-        <String, dynamic>{
-          'vcode': vcode,
-          'clienttype': '2',
-          'appid': '1',
-          'isdebug': '0',
-        },
-        false, // showLoading
-        false, // showError=false，版本检查失败静默处理
-      );
-      final List<dynamic>? data = result['data'] as List<dynamic>?;
-      if (data != null && data.isNotEmpty) {
-        _hasNewVersion = true;
-        if (mounted) {
-          setState(() {});
-        }
+      final AppVersionInfo? info = await AppUpdateService.checkVersion();
+      if (!mounted) {
+        return;
       }
+      _hasNewVersion = info != null;
+      setState(() {});
     } catch (_) {
       // 版本检查失败静默处理
     }
@@ -132,12 +127,26 @@ class _PersonalCenterPageState extends State<PersonalCenterPage> {
 
   // ==================== 菜单项点击事件 ====================
 
-  /// 版本更新（对齐 smdcapp cl_update_version → checkVersion）
-  void _onVersionUpdate() {
-    if (_hasNewVersion) {
-      Toast.show('发现新版本，请前往应用商店更新');
-    } else {
-      Toast.show('当前已是最新版本');
+  /// 版本更新（对齐 smdcapp cl_update_version → checkVersion → updateApp）
+  Future<void> _onVersionUpdate() async {
+    try {
+      final AppVersionInfo? info =
+          await AppUpdateService.checkVersion(showError: true);
+      if (!mounted) {
+        return;
+      }
+      if (info == null) {
+        Toast.show('当前已是最新版本');
+        return;
+      }
+      _hasNewVersion = true;
+      setState(() {});
+      if (ModalRoute.of(context)?.isCurrent != true) {
+        return;
+      }
+      await AppUpdateDialog.show(context, info);
+    } catch (_) {
+      // requestForm 已通过 Toast 提示错误
     }
   }
 

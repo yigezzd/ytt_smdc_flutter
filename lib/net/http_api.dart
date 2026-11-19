@@ -9,7 +9,7 @@ class HttpApi {
   /// - 本地联调：'http://192.168.8.52:9096/YttSvr'
   /// - 生产环境：'https://yun.bypos.net/YttSvr'
   /// - 测试环境：'http://dev.bypos.net/YttSvr'
-  static const String baseUrlYttRoot = 'http://dev.bypos.net/YttSvr';
+  static const String baseUrlYttRoot = 'https://yun.bypos.net/YttSvr';
 
   /// 基础域名（含 /app 前缀，由 [baseUrlYttRoot] 拼接而来，无需单独修改）
   static const String baseUrlYtt = '$baseUrlYttRoot/app';
