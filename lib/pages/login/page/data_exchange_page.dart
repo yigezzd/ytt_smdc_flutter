@@ -161,7 +161,8 @@ class _DataExchangePageState extends State<DataExchangePage> {
           'fastMode': true,
           'saleid': StoreModeUtils.generateSaleId(),
           'tableName': '',
-          'persons': 0,
+          // 快餐无桌台，人数固定 1（对齐 smdcapp defOrderBean：dcMode==0 → personnum=1）
+          'persons': 1,
         },
       );
       return;

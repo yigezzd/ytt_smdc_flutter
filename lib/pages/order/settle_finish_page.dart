@@ -291,6 +291,8 @@ class SettleFinishPage extends StatelessWidget {
         arguments: <String, dynamic>{
           'fastMode': true,
           'saleid': StoreModeUtils.generateSaleId(),
+          // 快餐无桌台，人数固定 1（对齐 smdcapp defOrderBean：dcMode==0 → personnum=1）
+          'persons': 1,
         },
       );
     }

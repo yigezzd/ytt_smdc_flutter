@@ -576,7 +576,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   }
 
   /// 生成明细唯一标识 onlyid（对齐 smdcapp OrderModel.getonlyId：
-  /// 机号 + 'a' + yyMMddHHmmss + 随机字符串，总长20位）
+  /// 机号 + 'i' + yyMMddHHmmss + 随机字符串，总长20位；
+  /// 分隔符改用 'i'（smdcapp 用 'a'），便于区分本端生成的 onlyid）
   String _genOnlyId() {
     final String machNo = SpUtil.getString(Constant.machNo) ?? '';
     final DateTime now = DateTime.now();
@@ -591,7 +592,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     for (int i = 0; i < (randomLen > 0 ? randomLen : 4); i++) {
       sb.write(base[rnd.nextInt(base.length)]);
     }
-    return '${machNo}a$timePart${sb.toString()}';
+    return '${machNo}i$timePart${sb.toString()}';
   }
 
   // ═══════════════════ 数据计算 ═══════════════════

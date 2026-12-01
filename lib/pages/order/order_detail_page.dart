@@ -27,6 +27,7 @@ import 'package:flutter_deer/net/table_event_bus.dart';
 import 'package:flutter_deer/pages/order/order_models.dart';
 import 'package:flutter_deer/pages/order/order_repository.dart';
 import 'package:flutter_deer/pages/order/promotion_manager.dart';
+import 'package:flutter_deer/pages/order/widgets/withdraw_dialog.dart';
 import 'package:flutter_deer/res/constant.dart';
 import 'package:flutter_deer/routers/fluro_navigator.dart';
 import 'package:flutter_deer/routers/routers.dart';
@@ -2624,11 +2625,11 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   // ─────── 撤单（对齐 smdcapp WithdrawDialog） ───────
 
   Future<void> _withdrawOrder() async {
-    final bool confirmed = await ConfirmDialog.show(
+    final String? memo = await WithdrawDialog.show(
       context,
-      content: '确定要撤单吗？撤单后数据不可恢复，请谨慎操作！',
+      tableName: widget.tableName,
     );
-    if (!confirmed || !mounted) return;
+    if (memo == null || !mounted) return;
     try {
       final bool useMaster = ConnectionManager.pcAlive;
       final Map<String, dynamic>? tmp =
@@ -2644,24 +2645,35 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
           amtOverride: _round2(_payAmt - _serviceAmt - _lowAmt),
           serviceamtOverride: 0,
           addamtOverride: 0,
-          remarkOverride: '',
+          remarkOverride: memo,
         );
         _attachPcTmp(master);
         final Map<String, dynamic> masterTmp =
             master['tmp'] as Map<String, dynamic>;
         masterTmp['cdflag'] = 1;
         masterTmp['printcpdflag'] = 0;
-        masterTmp['withdrawmemo'] = '';
+        masterTmp['withdrawmemo'] = memo;
         await requestForm(
           HttpApi.pcWithdrawTable,
           <String, dynamic>{'tablemaster': jsonEncode(master)},
           masterDevice: true,
         );
       } else {
+        // 对齐 smdcapp TableDao.withdrawTable：tmp.cdflag=1、tmp.withdrawmemo=原因，
+        // 请求另带 remark/authid/authname/authtime
+        final Map<String, dynamic> cloudTmp = <String, dynamic>{
+          ...?tmp,
+          'cdflag': 1,
+          'withdrawmemo': memo,
+        };
         await requestForm(HttpApi.withdrawTable, <String, dynamic>{
           'saleid': _saleid,
-          'tmp': jsonEncode(tmp ?? <String, dynamic>{}),
+          'tmp': jsonEncode(cloudTmp),
           'printtype': '-1',
+          'authid': UserHelper.getUserid(),
+          'authname': UserHelper.getName(),
+          'authtime': _formatNow(),
+          'remark': memo,
         });
       }
       if (!mounted) return;

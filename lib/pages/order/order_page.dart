@@ -647,8 +647,11 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
         if (_mustToInt(group['mustrule']) != 0) continue;
         final dynamic rawList = group['mustproductlist'];
         if (rawList is! List || rawList.isEmpty) continue;
-        // 对齐 smdcapp MustHelper：musttype==0 每人必点 → mustqty×人数；每单必点 → mustqty
-        final bool perPerson = _mustToInt(group['musttype']) == 0;
+        // 对齐 smdcapp MustHelper.getFixedMandatoryItems：
+        // 仅正餐模式且每人必点（musttype==0）→ mustqty×人数，快餐模式固定按配置数量
+        final bool perPerson =
+            StoreModeUtils.getCurrentStoreModel() == StoreModeUtils.storeModelNormal &&
+                _mustToInt(group['musttype']) == 0;
         for (final dynamic raw in rawList) {
           if (raw is! Map<String, dynamic>) continue;
           final String pid = raw['productid']?.toString() ?? '';
