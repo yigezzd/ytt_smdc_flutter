@@ -502,19 +502,20 @@ class _TableOperationDialogState extends State<TableOperationDialog> {
       // 调用转台API（对齐 smdcapp TableDao.tableChange）
       if (useMaster) {
         // 主设备模式：对齐 smdcapp PCTableChangeVTO{masterTmpDto, inTableDto}
-        // masterTmpDto = 当前桌台完整JSON，inTableDto = 目标桌台完整JSON，均设 tmp.lastbilltype=7
+        // masterTmpDto = 当前桌台完整JSON，inTableDto = 目标桌台完整JSON，
+        // 本项目 iOS 端 lastbilltype 固定传 9（原为 7）
         final Map<String, dynamic> masterTmpDto =
             Map<String, dynamic>.from(widget.table.toJson());
         final Map<String, dynamic> masterTmp =
             Map<String, dynamic>.from(masterTmpDto['tmp'] as Map? ?? <String, dynamic>{});
-        masterTmp['lastbilltype'] = 7;
+        masterTmp['lastbilltype'] = 9;
         masterTmpDto['tmp'] = masterTmp;
 
         final Map<String, dynamic> inTableDto =
             Map<String, dynamic>.from(selected);
         final Map<String, dynamic> inTmp =
             Map<String, dynamic>.from(inTableDto['tmp'] as Map? ?? <String, dynamic>{});
-        inTmp['lastbilltype'] = 7;
+        inTmp['lastbilltype'] = 9;
         inTableDto['tmp'] = inTmp;
 
         final Map<String, dynamic> vto = <String, dynamic>{

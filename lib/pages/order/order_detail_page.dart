@@ -1448,8 +1448,15 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
 
       // 本次上传明细：当前明细 + 待删除行（deleteflag=1，服务端按 onlyid 删除）
-      final List<Map<String, dynamic>> uploadDetailList =
-          <Map<String, dynamic>>[..._detailList, ..._deletedRows];
+      // 对齐 smdcapp DetailListBean.updateflag（int 默认 0，仅新增/修改的明细置 1）：
+      // 未修改的已有明细须显式传 0，否则服务端按默认值 1 全量更新，
+      // 会把其他终端下单明细的 clienttype/machno 覆盖为当前 APP/机号
+      final List<Map<String, dynamic>> uploadDetailList = <Map<String, dynamic>>[
+        ..._detailList.map((Map<String, dynamic> item) =>
+            Map<String, dynamic>.from(item)
+              ..['updateflag'] = _toInt(item['updateflag']) == 1 ? 1 : 0),
+        ..._deletedRows,
+      ];
 
       // 对齐 smdcapp getMasterBean/getMasterBeanPC：组装主单
       final Map<String, dynamic> master = _buildOrderMaster();
@@ -1584,7 +1591,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'billdate': tmp?['billdate']?.toString() ?? _openTime,
       'id': _toInt(tmp?['id']),
       'billtype': tmpBilltype == 0 ? 7 : tmpBilltype,
-      'lastbilltype': 7,
+      // 本项目 iOS 端固定传 9（7=移动点餐，PC 端 lastbilltype=1）
+      'lastbilltype': 9,
       'billno': localbillno,
       'amt': _round2(amtOverride ?? _payAmt),
       'retailamt': _round2(_dishAmt),
@@ -1593,7 +1601,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'lowamt': _round2(_lowAmt),
       'addamt': _round2(addamt),
       'roundamt': 0,
-      'payment': _round2(amtOverride ?? _payAmt),
+      // 对齐 smdcapp getMasterBean：payment 不赋值（double 默认 0），
+      // 上传应付金额会把未结账单的 tmp.payment 刷成整单金额，影响其他终端
+      'payment': 0,
       'hangflag': hangflag,
       'status': 1,
       'version': 180,
@@ -1633,7 +1643,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     tmpCopy['dscamt'] = master['dscamt'];
     tmpCopy['servicediscount'] = master['servicediscount'];
     tmpCopy['remark'] = master['remark'];
-    tmpCopy['lastbilltype'] = 7;
+    tmpCopy['lastbilltype'] = 9;
     tmpCopy['updatetime'] = master['updatetime'];
     tmpCopy['billno'] = localbillno;
     tmpCopy['localbillno'] = localbillno;
@@ -2813,7 +2823,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'billdate': newTmp['billdate']?.toString() ?? '',
       'id': _toInt(newTmp['id']),
       'billtype': tmpBilltype == 0 ? 7 : tmpBilltype,
-      'lastbilltype': 7,
+      // 本项目 iOS 端固定传 9（7=移动点餐，PC 端 lastbilltype=1）
+      'lastbilltype': 9,
       'billno': localbillno,
       'amt': _round2(amt),
       'retailamt': _round2(oAmt),
@@ -2822,7 +2833,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'lowamt': _round2(minSalemoney),
       'addamt': _round2(addamt),
       'roundamt': 0,
-      'payment': _round2(amt),
+      // 对齐 smdcapp getMasterBeanPC：payment 不赋值（double 默认 0）
+      'payment': 0,
       'hangflag': hangflag,
       'status': 1,
       'version': 180,
@@ -3079,8 +3091,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         }
       }
       if (!mounted) return;
+      // 对齐 smdcapp yunAddDish/postInfo：新桌已有明细为 Bean 默认 updateflag=0，
+      // 服务端跳过更新以保留其 clienttype/machno；转入明细已置 1
       final List<Map<String, dynamic>> fastFoodBean = <Map<String, dynamic>>[
-        ...newDetails,
+        ...newDetails.map((Map<String, dynamic> item) =>
+            Map<String, dynamic>.from(item)
+              ..['updateflag'] = _toInt(item['updateflag']) == 1 ? 1 : 0),
         ...returnList,
       ];
       if (fastFoodBean.isEmpty) {
@@ -3152,7 +3168,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         inTmp['amt'] = inMaster['amt'];
         inTmp['serviceamt'] = inMaster['serviceamt'];
         inTmp['retailamt'] = inMaster['retailamt'];
-        inTmp['lastbilltype'] = 7;
+        inTmp['lastbilltype'] = 9;
         inTmp['updatetime'] = inMaster['updatetime'];
         inTmp['remark'] = '转入菜品';
         inTmp['printcpdflag'] = 1;

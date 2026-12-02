@@ -969,7 +969,7 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       filteredTmp['serviceamt'] = 0;
       filteredTmp['lowamt'] = 0;
       filteredTmp['addamt'] = 0;
-      filteredTmp['lastbilltype'] = 7;
+      filteredTmp['lastbilltype'] = 9;
       filteredTmp['updatetime'] = now;
       master['tmp'] = filteredTmp;
 
@@ -3221,7 +3221,7 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
         'payment': '',
         'changeamt': '',
         'billtype': 0,
-        'lastbilltype': 0,
+        'lastbilltype': 9,
         'mallbillid': '',
         'makedataflag': 0,
         'upflag': 0,

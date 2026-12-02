@@ -1269,7 +1269,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       'status': 1,
       'androidoperflag': 1,
       'billtype': 7,
-      'lastbilltype': 7,
+      // 本项目 iOS 端固定传 9（7=移动点餐，PC 端 lastbilltype=1）
+      'lastbilltype': 9,
       'version': 180,
       'updatetime': _formatDateTime(DateTime.now()),
     };
@@ -1983,7 +1984,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       filteredTmp['addamt'] = _rd2(addamt);
       filteredTmp['lowamt'] = _rd2(_localLowAmt);
       filteredTmp['dscamt'] = _rd2(disAmt > 0 ? disAmt : 0);
-      filteredTmp['lastbilltype'] = 7;
+      filteredTmp['lastbilltype'] = 9;
       filteredTmp['updatetime'] = now;
       filteredTmp['remark'] = _orderRemark;
       filteredTmp['localbillno'] = billnoUse;
@@ -2021,7 +2022,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         'lowamt': _rd2(_localLowAmt),
         'dscamt': _rd2(disAmt > 0 ? disAmt : 0),
         'roundamt': 0,
-        'lastbilltype': 7,
+        'lastbilltype': 9,
         'updatetime': now,
         'opermachno': machNo,
       };
@@ -2037,7 +2038,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       tableMaster['localbillno'] = billno;
       tableMaster['billno'] = billno;
       tableMaster['billtype'] = 7;
-      tableMaster['lastbilltype'] = 7;
+      tableMaster['lastbilltype'] = 9;
     }
 
     // 主表称重状态（对齐 smdcapp OrderConfirmationActivity2 PC 分支：

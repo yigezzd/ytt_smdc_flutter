@@ -35,7 +35,7 @@ class TableDataUtils {
         'payment': '',
         'changeamt': '',
         'billtype': 0,
-        'lastbilltype': 0,
+        'lastbilltype': 9,
         'mallbillid': '',
         'makedataflag': 0,
         'upflag': 0,
