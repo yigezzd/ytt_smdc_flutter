@@ -1,7 +1,19 @@
+import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
+import 'package:flutter_deer/util/file_log_writer.dart';
+import 'package:flutter_deer/util/toast_utils.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+
+/// iTunes Lookup 专用 Dio：苹果公开接口，不走业务签名与 YttSvr baseUrl
+final Dio _itunesLookupDio = Dio(
+  BaseOptions(
+    connectTimeout: const Duration(seconds: 10),
+    receiveTimeout: const Duration(seconds: 10),
+    validateStatus: (_) => true,
+  ),
+);
 
 /// APP 版本信息（对齐 smdcapp VersionBean）
 class AppVersionInfo {
@@ -96,9 +108,16 @@ class AppUpdateService {
 
   /// 检查新版本；[showError] 为 true 时网络/业务错误会 Toast 提示。
   ///
+  /// iOS 走苹果 iTunes Lookup 公开接口（App Store 安装的包只能由商店完成
+  /// 下载安装，无需业务服务端）；Android 仍走服务端版本接口（需要 APK 下载地址
+  /// 与强制更新策略）。
+  ///
   /// 服务端只返回比 vcode 新的记录，这里再按本机 versionCode 兜底比较一次。
   /// 返回 null 表示已是最新版本或检查失败。
   static Future<AppVersionInfo?> checkVersion({bool showError = false}) async {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return _checkVersionFromAppStore(showError: showError);
+    }
     final String vcode = await localVersionCode();
     final Map<String, dynamic> result = await requestForm(
       HttpApi.appCheckVersion,
@@ -125,5 +144,105 @@ class AppUpdateService {
       return null;
     }
     return info;
+  }
+
+  /// iOS：走苹果 iTunes Lookup 公开接口检查更新
+  ///
+  /// 商店营销版本（如 1.0.2）与本机 CFBundleShortVersionString 做语义比较，
+  /// 而非 App 内展示的 FULL_VERSION（如 1.0.0.2）。该接口不提供强制更新等
+  /// 策略，统一按“登录页提示、可跳过”处理。
+  static Future<AppVersionInfo?> _checkVersionFromAppStore({
+    bool showError = false,
+  }) async {
+    final PackageInfo info = await PackageInfo.fromPlatform();
+    final String bundleId = info.packageName;
+    if (bundleId.isEmpty) {
+      return null;
+    }
+    final Stopwatch stopwatch = Stopwatch()..start();
+    Response<dynamic> response;
+    try {
+      response = await _itunesLookupDio.get<dynamic>(
+        'https://itunes.apple.com/lookup',
+        queryParameters: <String, dynamic>{
+          'bundleId': bundleId,
+          'country': 'cn',
+          // 时间戳绕过 iTunes 查询缓存，新版本上架后能尽快感知
+          't': DateTime.now().millisecondsSinceEpoch,
+        },
+      );
+    } catch (e) {
+      FileLogWriter.instance.writeApiLog(
+        method: 'GET',
+        path: '/itunes/lookup',
+        result: '异常: $e',
+        success: false,
+        elapsedMs: stopwatch.elapsedMilliseconds,
+        params: bundleId,
+      );
+      if (showError) {
+        Toast.show('检查更新失败，请稍后重试');
+      }
+      return null;
+    }
+    stopwatch.stop();
+    final dynamic data = response.data;
+    final dynamic results = data is Map ? data['results'] : null;
+    final dynamic first =
+        results is List && results.isNotEmpty ? results.first : null;
+    if (first is! Map) {
+      FileLogWriter.instance.writeApiLog(
+        method: 'GET',
+        path: '/itunes/lookup',
+        result: '结果为空 (bundleId=$bundleId status=${response.statusCode})',
+        success: false,
+        elapsedMs: stopwatch.elapsedMilliseconds,
+        params: bundleId,
+      );
+      return null;
+    }
+    final String storeVersion = first['version']?.toString() ?? '';
+    final String trackViewUrl = first['trackViewUrl']?.toString() ?? '';
+    final String releaseNotes = first['releaseNotes']?.toString() ?? '';
+    final int compare = _compareVersion(storeVersion, info.version);
+    FileLogWriter.instance.writeApiLog(
+      method: 'GET',
+      path: '/itunes/lookup',
+      result: '商店=$storeVersion 本机=${info.version} '
+          '${compare > 0 ? '有新版本' : '已是最新'}',
+      success: true,
+      elapsedMs: stopwatch.elapsedMilliseconds,
+      params: bundleId,
+    );
+    if (compare <= 0 || trackViewUrl.isEmpty) {
+      return null;
+    }
+    return AppVersionInfo(
+      vcode: 0,
+      cname: 'V$storeVersion',
+      updateinfo: releaseNotes,
+      downaddress: trackViewUrl,
+      updateaddress: trackViewUrl,
+      forceupdate: 0,
+      isnewaccountver: 1,
+      size: '',
+    );
+  }
+
+  /// 语义化版本比较：a 大于 b 返回 1，相等返回 0，小于返回 -1
+  static int _compareVersion(String a, String b) {
+    final List<int> pa =
+        a.split('.').map((String e) => int.tryParse(e.trim()) ?? 0).toList();
+    final List<int> pb =
+        b.split('.').map((String e) => int.tryParse(e.trim()) ?? 0).toList();
+    final int length = pa.length > pb.length ? pa.length : pb.length;
+    for (int i = 0; i < length; i++) {
+      final int va = i < pa.length ? pa[i] : 0;
+      final int vb = i < pb.length ? pb[i] : 0;
+      if (va != vb) {
+        return va > vb ? 1 : -1;
+      }
+    }
+    return 0;
   }
 }
