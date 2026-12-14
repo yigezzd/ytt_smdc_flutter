@@ -2343,6 +2343,49 @@ class OrderRepository {
     } catch (_) {}
     return <Map<String, dynamic>>[];
   }
+
+  /// 获取桌台已下单明细（对齐 smdcapp OrderModel.getTableInfo → placedOrderBean.detailList）
+  ///
+  /// 主设备模式：POST /api/table/GetTableDetailList（tablemaster = {tmp} JSON）
+  /// 云服务模式：POST /YttSvr/app/sale/getSaleTmpDetail（saleid，为空表示未下过单）
+  /// 返回 detailList 原始行（已下单明细），失败静默返回空列表
+  static Future<List<Map<String, dynamic>>> fetchPlacedDetails({
+    Map<String, dynamic>? tableJson,
+    String saleid = '',
+  }) async {
+    try {
+      final Map<String, dynamic> tmp =
+          tableJson?['tmp'] as Map<String, dynamic>? ?? <String, dynamic>{};
+      Map<String, dynamic> resp;
+      if (ConnectionManager.pcAlive) {
+        resp = await requestForm(
+          HttpApi.pcGetTableDetailList,
+          <String, dynamic>{
+            'tablemaster': jsonEncode(<String, dynamic>{'tmp': tmp}),
+          },
+          masterDevice: true,
+          showError: false,
+        );
+      } else {
+        final String strTmpSaleid = tmp['saleid']?.toString() ?? '';
+        final String sid = strTmpSaleid.isNotEmpty ? strTmpSaleid : saleid;
+        if (sid.isEmpty) return <Map<String, dynamic>>[];
+        resp = await requestForm(
+          HttpApi.getSaleTmpDetail,
+          <String, dynamic>{'saleid': sid},
+          showError: false,
+        );
+      }
+      final dynamic data = resp['Data'] ?? resp['data'];
+      if (data is Map<String, dynamic>) {
+        final dynamic list = data['detailList'];
+        if (list is List) {
+          return list.whereType<Map<String, dynamic>>().toList();
+        }
+      }
+    } catch (_) {}
+    return <Map<String, dynamic>>[];
+  }
 }
 
 int _toInt(dynamic v) {

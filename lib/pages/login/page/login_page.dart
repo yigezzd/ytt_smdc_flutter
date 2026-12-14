@@ -19,7 +19,6 @@ import 'package:flutter_deer/util/params_sp_utils.dart';
 import 'package:flutter_deer/util/file_log_writer.dart';
 import 'package:flutter_deer/util/store_mode_utils.dart';
 import 'package:flutter_deer/util/toast_utils.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sp_util/sp_util.dart';
 
 /// 登录页面 - 红白配色，支持普通登录(商户号+员工工号+密码)和快捷登录(手机号+密码)
@@ -53,7 +52,7 @@ class _LoginPageState extends State<LoginPage> {
   bool _rememberPwd = false;
   int _loginType = 0; // 0: 快捷登录(手机号), 1: 普通登录(商户号+员工工号)，默认快捷登录
   String _appVersion = '';
-  String _buildNumber = ''; // 版本构建号，登录接口 vcode 参数
+  String _buildNumber = ''; // 登录接口 vcode 参数：完整版本号去小数点（如 1001）
 
   @override
   void initState() {
@@ -1034,18 +1033,13 @@ class _LoginPageState extends State<LoginPage> {
     _saveCredentials();
   }
 
-  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（保留前导零）
-  static const _kFullVersion = String.fromEnvironment('FULL_VERSION');
-
   /// 动态加载版本号
   Future<void> _loadAppVersion() async {
     try {
-      final info = await PackageInfo.fromPlatform();
-      final build = info.buildNumber;
-      _buildNumber = build;
-      _appVersion = _kFullVersion.isNotEmpty
-          ? _kFullVersion
-          : (build.isNotEmpty ? '${info.version}.$build' : info.version);
+      final String fullVersion = await AppUpdateService.fullVersionName();
+      // vcode 登录参数：完整版本号去小数点（如 1.0.0.1 → 1001）
+      _buildNumber = fullVersion.replaceAll(RegExp(r'[^0-9]'), '');
+      _appVersion = fullVersion;
       if (mounted) {
         setState(() {});
       }

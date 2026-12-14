@@ -423,6 +423,9 @@ void _navigateToLogin([int retryCount = 0]) {
 /// 签名密钥（与 smdcapp 项目 Net.key 保持一致）
 const String _kSignKey = r'83690002云专卖as5dfas博优软件df@#$!@%#^$#%^';
 
+/// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（如 1.0.0.2）
+const String _kFullVersion = String.fromEnvironment('FULL_VERSION');
+
 /// 当前时间格式化为 yyyy-MM-dd HH:mm:ss
 String _formatNow() {
   final DateTime now = DateTime.now();
@@ -481,7 +484,13 @@ Future<Map<String, dynamic>> _buildSignedParams(
   String appVerName = '';
   try {
     final PackageInfo info = await PackageInfo.fromPlatform();
-    appVerName = info.version;
+    // 传完整版本号（如 1.0.0.2），对齐 smdcapp 传完整 versionName 的语义；
+    // package_info 的 version 只有 x.y.z，构建号在 buildNumber
+    appVerName = _kFullVersion.isNotEmpty
+        ? _kFullVersion
+        : (info.buildNumber.isNotEmpty
+            ? '${info.version}.${info.buildNumber}'
+            : info.version);
   } catch (_) {}
 
   // 对齐 smdcapp EncryptKey.StrEncrypt：machserial 取设备标识（缺省"0000"），

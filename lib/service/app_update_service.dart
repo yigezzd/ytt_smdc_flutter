@@ -92,17 +92,34 @@ class AppUpdateService {
   static String get clientType =>
       defaultTargetPlatform == TargetPlatform.iOS ? '7' : '8';
 
+  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（如 1.0.0.2）
+  static const String _kFullVersion = String.fromEnvironment('FULL_VERSION');
+
   static String _localVcode = '';
 
-  /// 本机 versionCode（Android 为 versionCode，iOS 为 CFBundleVersion）
+  /// 完整版本号（如 1.0.0.2），与设置页/登录页展示一致
+  static Future<String> fullVersionName() async {
+    try {
+      final PackageInfo info = await PackageInfo.fromPlatform();
+      if (_kFullVersion.isNotEmpty) {
+        return _kFullVersion;
+      }
+      return info.buildNumber.isNotEmpty
+          ? '${info.version}.${info.buildNumber}'
+          : info.version;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// 本机 vcode：完整版本号去掉小数点（如 1.0.0.1 → 1001），
+  /// 对齐 smdcapp 的 versionCode 语义（versionName 2.1.44 → versionCode 2144）
   static Future<String> localVersionCode() async {
     if (_localVcode.isNotEmpty) {
       return _localVcode;
     }
-    try {
-      final PackageInfo info = await PackageInfo.fromPlatform();
-      _localVcode = info.buildNumber;
-    } catch (_) {}
+    final String full = await fullVersionName();
+    _localVcode = full.replaceAll(RegExp(r'[^0-9]'), '');
     return _localVcode;
   }
 

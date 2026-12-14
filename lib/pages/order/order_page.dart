@@ -223,6 +223,10 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
   /// 沽清剩余基数（对齐 smdcapp GuQingBean：leftqty = warnqty - saleqty，productid → 剩余）
   final Map<String, double> _guQingLeftMap = <String, double>{};
 
+  /// 已下单有效数量（productid → 份数，对齐 smdcapp OrderModel.checkMaxqty 的
+  /// placedOrderBean 统计口径：同商品且非套餐子行、排除退菜，数量扣除退菜数 subqty）
+  final Map<String, double> _placedQtyMap = <String, double>{};
+
   /// 必点菜规则缓存（对齐 smdcapp mustBean，修改人数后 checkMust 复用）
   List<Map<String, dynamic>> _mustGroups = <Map<String, dynamic>>[];
 
@@ -280,6 +284,7 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       onExit: _onLockedByOtherExit,
     );
     _loadData();
+    unawaited(_loadPlacedQty());
   }
 
   @override
@@ -752,6 +757,71 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       }
     }
     return null;
+  }
+
+  /// 加载已下单明细有效数量（对齐 smdcapp OrderModel.checkMaxqty 的 placedOrderBean 口径）
+  ///
+  /// 每单限点按整单计算：已下单有效数量（排除套餐子行/退菜，扣除退菜数）
+  /// + 待下单购物车数量 + 本次增量，加菜场景同样受限。
+  Future<void> _loadPlacedQty() async {
+    final List<Map<String, dynamic>> rows = await OrderRepository.fetchPlacedDetails(
+      tableJson: widget.tableJson,
+      saleid: _currentSaleid,
+    );
+    if (!mounted || rows.isEmpty) return;
+    // 主设备模式：id==0 为未落单行（由 GetSaveProductList 恢复到购物车），不计入已下单；
+    // 云端可能不回传 id（恒为 0），不能按 id 过滤
+    final bool useMaster = ConnectionManager.pcAlive;
+    final Map<String, double> placed = <String, double>{};
+    for (final Map<String, dynamic> row in rows) {
+      final String pid = row['productid']?.toString() ?? '';
+      if (pid.isEmpty) continue;
+      if (useMaster && _mustToInt(row['id']) == 0) continue;
+      // 套餐明细子行数量已计入主行，不单独统计
+      if ((row['combproductid']?.toString() ?? '').isNotEmpty) continue;
+      // 退菜行不计（对齐 smdcapp presentflag != 2）
+      if (_mustToInt(row['presentflag']) == 2) continue;
+      final double qty = _mustToDouble(row['qty']) - _mustToDouble(row['subqty']);
+      placed[pid] = (placed[pid] ?? 0) + qty;
+    }
+    setState(() {
+      _placedQtyMap
+        ..clear()
+        ..addAll(placed);
+    });
+  }
+
+  /// 本单已下单有效数量（productid → 份数）
+  double _placedQtyOf(String productid) => _placedQtyMap[productid] ?? 0;
+
+  /// 待下单购物车同商品数量（称重菜按重量计，对齐下单上传 qty 口径；退菜行不计）
+  double _cartQtyOf(String productid, {CartItem? exclude}) {
+    return _cartItems
+        .where((CartItem c) =>
+            c.product.id == productid && !c.isRefunded && !identical(c, exclude))
+        .fold(0.0, (double sum, CartItem c) => sum + (c.isWeigh ? c.weighNum : c.qtyValue));
+  }
+
+  /// 本单限点校验（对齐 smdcapp OrderModel.checkMaxqty：
+  /// 已下单有效数量 + 购物车数量 + 本次增量 ≤ maxsellqty，超限提示并拦截）
+  ///
+  /// [cartQtyOverride] 手动改数量场景传「除当前行外的购物车数量」。
+  bool _checkMaxSellQty(
+    DishProduct? dish,
+    String productid,
+    double addQty, {
+    double? cartQtyOverride,
+    String unitFallback = '份',
+  }) {
+    final double maxQty = dish?.maxsellqty ?? 0;
+    if (maxQty <= 0) return true;
+    final double total =
+        _placedQtyOf(productid) + (cartQtyOverride ?? _cartQtyOf(productid)) + addQty;
+    if (total > maxQty) {
+      Toast.show('本单限点${_fmtQty(maxQty)}${dish?.unit ?? unitFallback}');
+      return false;
+    }
+    return true;
   }
 
   /// 修改桌台人数后同步必点菜数量（对齐 smdcapp OrderDetailActivity.showChangeTablePop → checkMust）
@@ -1399,13 +1469,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
         return;
       }
     }
-    // 限点校验（对齐 smdcapp DialogHelper: maxsellqty > 0 时检查本单已点数量）
-    if (dish.maxsellqty > 0) {
-      if (currentQty + step > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty：已下单 + 购物车 + 本次增量）
+    if (!_checkMaxSellQty(dish, dish.productid, step)) return;
     // 对齐 smdcapp CartGoodsModel.checkProductType:
     // 开启"下单确认"开关时，商品已在购物车中则弹确认
     final bool checkDown = SpUtil.getBool('setting_check_down_goods') ?? false;
@@ -1577,16 +1642,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     final double quantity = data.quantity;
     final String specText = data.specText;
     final double wholeExtra = data.wholeExtra;
-    // 限点校验（对齐 smdcapp DialogHelper）
-    if (dish.maxsellqty > 0) {
-      final double currentQty = _cartItems
-          .where((CartItem item) => item.product.id == dish.productid)
-          .fold(0.0, (double sum, CartItem item) => sum + item.qtyValue);
-      if (currentQty + quantity > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty：已下单 + 购物车 + 本次增量）
+    if (!_checkMaxSellQty(dish, dish.productid, quantity)) return;
     final Product product = Product(
       id: dish.productid,
       name: dish.name,
@@ -1798,16 +1855,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
 
   /// 时价菜加购（对齐 smdcapp：cPrice=price、isChangePrice=true、selectNum=1）
   void _addTimePriceToCart(DishProduct dish, double price) {
-    // 限点校验
-    if (dish.maxsellqty > 0) {
-      final double currentQty = _cartItems
-          .where((CartItem item) => item.product.id == dish.productid)
-          .fold(0.0, (double sum, CartItem item) => sum + item.qtyValue);
-      if (currentQty + 1 > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty）
+    if (!_checkMaxSellQty(dish, dish.productid, 1)) return;
     final Product product = _toProduct(dish);
     setState(() {
       _cartItems.add(CartItem(
@@ -1821,16 +1870,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
 
   /// 称重菜加购（对齐 smdcapp：每次称重复制商品独立加购，weighNum=selectNum=重量）
   void _addWeighToCart(DishProduct dish, double weight) {
-    // 限点校验
-    if (dish.maxsellqty > 0) {
-      final double currentQty = _cartItems
-          .where((CartItem item) => item.product.id == dish.productid)
-          .fold(0.0, (double sum, CartItem item) => sum + item.qtyValue);
-      if (currentQty + 1 > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty，称重菜按重量计）
+    if (!_checkMaxSellQty(dish, dish.productid, weight)) return;
     final Product product = _toProduct(dish);
     setState(() {
       _cartItems.add(CartItem(
@@ -1845,16 +1886,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
 
   /// 时价+称重菜加购（对齐 smdcapp：cPrice=price 且 weighNum=重量，总价=价格×重量）
   void _addTimePriceWeighToCart(DishProduct dish, double price, double weight) {
-    // 限点校验
-    if (dish.maxsellqty > 0) {
-      final double currentQty = _cartItems
-          .where((CartItem item) => item.product.id == dish.productid)
-          .fold(0.0, (double sum, CartItem item) => sum + item.qtyValue);
-      if (currentQty + 1 > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty，称重菜按重量计）
+    if (!_checkMaxSellQty(dish, dish.productid, weight)) return;
     final Product product = _toProduct(dish);
     setState(() {
       _cartItems.add(CartItem(
@@ -1869,16 +1902,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
 
   /// 套餐商品加购（对齐 smdcapp 套餐加入购物车逻辑）
   void _addComboToCart(DishProduct dish, SetMealResult result) {
-    // 限点校验（对齐 smdcapp DialogHelper）
-    if (dish.maxsellqty > 0) {
-      final double currentQty = _cartItems
-          .where((CartItem item) => item.product.id == dish.productid)
-          .fold(0.0, (double sum, CartItem item) => sum + item.qtyValue);
-      if (currentQty + result.quantity > dish.maxsellqty) {
-        Toast.show('本单限点${_fmtQty(dish.maxsellqty)}${dish.unit}');
-        return;
-      }
-    }
+    // 限点校验（对齐 smdcapp OrderModel.checkMaxqty：已下单 + 购物车 + 本次增量）
+    if (!_checkMaxSellQty(dish, dish.productid, result.quantity.toDouble())) return;
     final Product product = Product(
       id: dish.productid,
       name: dish.name,
@@ -1943,12 +1968,15 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       context,
       cartItems: _cartItems,
       onAdd: (CartItem item) async {
-        final double step = _findDishProduct(item.product.id)?.addQty ?? 1;
+        final DishProduct? dish = _findDishProduct(item.product.id);
+        final double step = dish?.addQty ?? 1;
         // 对齐 smdcapp checkQtyValid：第N份促销拆分行不能直接加数量
         if (item.isNthPromo) {
           Toast.show('促销商品不能操作');
           return;
         }
+        // 限点校验（对齐 smdcapp ShoppingCartPopup img_add → OrderModel.checkMaxqty）
+        if (!_checkMaxSellQty(dish, item.product.id, step, unitFallback: item.unit)) return;
         // R73：购物车加数量实时校验沽清
         final double? left = _guQingLeftMap[item.product.id];
         if (left != null && item.qtyValue + step > left) {
@@ -2053,6 +2081,18 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     final double nextQty = item.isWeigh ? value : value;
     if (left != null && nextQty > left) {
       Toast.show('库存不足，剩余${_fmtQty(left)}');
+      return;
+    }
+    // 限点校验（对齐 smdcapp CartActionHandler 手动改数量：
+    // 已下单 + 除当前行外购物车 + 新数量 ≤ maxsellqty）
+    final DishProduct? dish = _findDishProduct(item.product.id);
+    if (!_checkMaxSellQty(
+      dish,
+      item.product.id,
+      nextQty,
+      cartQtyOverride: _cartQtyOf(item.product.id, exclude: item),
+      unitFallback: item.unit,
+    )) {
       return;
     }
     // 必点菜调大数量：超出方案要求数量时二次确认（文案对齐 smdcapp MustUtil.mustHint）
