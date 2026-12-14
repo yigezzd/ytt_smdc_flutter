@@ -27,8 +27,8 @@ on:
 env:
   CERT_REPO: git@github.com:yigezzd/ytt-smdc-ios-certs.git
   BUNDLE_ID: com.ytt.smdc
-  # App Store 展示版本（CFBundleShortVersionString），苹果要求高于已发布版本；
-  # App 内显示的版本由 pubspec.yaml 的 version 决定（当前 1.0.0.2），两者解耦
+  # App Store 展示版本（CFBundleShortVersionString），三段式，必须高于已发布版本；
+  # App 内显示同一版本名（pubspec.yaml 的 version 去掉 +build 部分），两端保持一致
   IOS_STORE_VERSION: "1.0.3"
   ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
   ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
@@ -117,7 +117,7 @@ jobs:
 
       - name: 构建发行 IPA
         run: |
-          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+/./')
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+.*//')
           flutter build ipa --release \
             --build-name=$IOS_STORE_VERSION \
             --build-number=${{ github.run_number }} \

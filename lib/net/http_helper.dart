@@ -484,13 +484,8 @@ Future<Map<String, dynamic>> _buildSignedParams(
   String appVerName = '';
   try {
     final PackageInfo info = await PackageInfo.fromPlatform();
-    // 传完整版本号（如 1.0.0.2），对齐 smdcapp 传完整 versionName 的语义；
-    // package_info 的 version 只有 x.y.z，构建号在 buildNumber
-    appVerName = _kFullVersion.isNotEmpty
-        ? _kFullVersion
-        : (info.buildNumber.isNotEmpty
-            ? '${info.version}.${info.buildNumber}'
-            : info.version);
+    // 传三段式版本名（如 1.0.3），对齐 smdcapp 传 versionName 的语义
+    appVerName = info.version.isNotEmpty ? info.version : _kFullVersion;
   } catch (_) {}
 
   // 对齐 smdcapp EncryptKey.StrEncrypt：machserial 取设备标识（缺省"0000"），

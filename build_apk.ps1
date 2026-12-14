@@ -7,11 +7,9 @@ Write-Host ">>> 开始构建 APK..." -ForegroundColor Cyan
 $pubspec = Get-Content "pubspec.yaml" | Select-String "^version:\s*(.+)"
 if ($pubspec) {
     $rawVersion = $pubspec.Matches[0].Groups[1].Value -replace '[\r\n\s]', ''
-    # 解析 version+buildNumber -> version.buildNumber（保留原始格式如 001）
+    # 统一三段式版本名（如 1.0.3）用于文件名与展示；+buildNumber 只留给安卓内部 versionCode
     if ($rawVersion -match "^([^+]+)\+(.+)$") {
-        $versionName = $Matches[1]
-        $buildNumber = $Matches[2]
-        $fullVersion = "$versionName.$buildNumber"
+        $fullVersion = $Matches[1]
     } else {
         $fullVersion = $rawVersion
     }

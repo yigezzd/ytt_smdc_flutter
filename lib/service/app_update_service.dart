@@ -92,12 +92,13 @@ class AppUpdateService {
   static String get clientType =>
       defaultTargetPlatform == TargetPlatform.iOS ? '7' : '8';
 
-  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（如 1.0.0.2）
+  /// 构建时通过 --dart-define=FULL_VERSION 注入的版本号（如 1.0.3，与展示一致）
   static const String _kFullVersion = String.fromEnvironment('FULL_VERSION');
 
   static String _localVcode = '';
 
-  /// 完整版本号（如 1.0.0.2），与设置页/登录页展示一致
+  /// 版本号：优先取构建注入的 FULL_VERSION（三段式，如 1.0.3），
+  /// 调试运行时回退 version+buildNumber
   static Future<String> fullVersionName() async {
     try {
       final PackageInfo info = await PackageInfo.fromPlatform();
@@ -112,14 +113,27 @@ class AppUpdateService {
     }
   }
 
-  /// 本机 vcode：完整版本号去掉小数点（如 1.0.0.1 → 1001），
-  /// 对齐 smdcapp 的 versionCode 语义（versionName 2.1.44 → versionCode 2144）
+  /// 对外展示的版本名（如 1.0.3）：iOS 为商店版本（构建时 --build-name 注入，
+  /// 与 App Store 展示版本一致），Android 为 pubspec 的 versionName
+  static Future<String> displayVersionName() async {
+    try {
+      final PackageInfo info = await PackageInfo.fromPlatform();
+      if (info.version.isNotEmpty) {
+        return info.version;
+      }
+    } catch (_) {}
+    return fullVersionName();
+  }
+
+  /// 本机 vcode：展示版本名去掉小数点（如 1.0.3 → 103），
+  /// 对齐 smdcapp 的 versionCode 语义（versionName 2.1.44 → versionCode 2144）。
+  /// 注意取三位版本名而非 FULL_VERSION，后者含构建号（1.0.3.3 → 1033）与后台记录对不上
   static Future<String> localVersionCode() async {
     if (_localVcode.isNotEmpty) {
       return _localVcode;
     }
-    final String full = await fullVersionName();
-    _localVcode = full.replaceAll(RegExp(r'[^0-9]'), '');
+    final String name = await displayVersionName();
+    _localVcode = name.replaceAll(RegExp(r'[^0-9]'), '');
     return _localVcode;
   }
 
@@ -150,17 +164,34 @@ class AppUpdateService {
     if (data is! List || data.isEmpty) {
       return null;
     }
-    final dynamic first = data.first;
-    if (first is! Map) {
-      return null;
-    }
-    final AppVersionInfo info =
-        AppVersionInfo.fromJson(Map<String, dynamic>.from(first));
     final int localCode = int.tryParse(vcode) ?? 0;
-    if (info.vcode > 0 && info.vcode <= localCode) {
-      return null;
+    final String localVersion = await displayVersionName();
+    // 后台可能同时挂着新旧口径的记录（如 1.0.0.2/1002 与 1.0.4/104），
+    // 遍历全部记录，只认版本名比本机新的最高版本，避免旧记录被当成更新弹出
+    AppVersionInfo? best;
+    String bestVersion = '';
+    for (final dynamic item in data) {
+      if (item is! Map) {
+        continue;
+      }
+      final AppVersionInfo info =
+          AppVersionInfo.fromJson(Map<String, dynamic>.from(item));
+      if (info.vcode > 0 && info.vcode <= localCode) {
+        continue;
+      }
+      final String cnameVersion =
+          info.cname.replaceFirst(RegExp(r'^[vV]'), '');
+      if (cnameVersion.isEmpty ||
+          localVersion.isEmpty ||
+          _compareVersion(cnameVersion, localVersion) <= 0) {
+        continue;
+      }
+      if (best == null || _compareVersion(cnameVersion, bestVersion) > 0) {
+        best = info;
+        bestVersion = cnameVersion;
+      }
     }
-    return info;
+    return best;
   }
 
   /// iOS：走苹果 iTunes Lookup 公开接口检查更新

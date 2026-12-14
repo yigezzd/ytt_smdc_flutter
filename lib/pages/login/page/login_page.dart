@@ -1036,10 +1036,10 @@ class _LoginPageState extends State<LoginPage> {
   /// 动态加载版本号
   Future<void> _loadAppVersion() async {
     try {
-      final String fullVersion = await AppUpdateService.fullVersionName();
-      // vcode 登录参数：完整版本号去小数点（如 1.0.0.1 → 1001）
-      _buildNumber = fullVersion.replaceAll(RegExp(r'[^0-9]'), '');
-      _appVersion = fullVersion;
+      final String displayVersion = await AppUpdateService.displayVersionName();
+      // vcode 登录参数：版本名去小数点（如 1.0.3 → 103），对齐 smdcapp versionCode 语义
+      _buildNumber = displayVersion.replaceAll(RegExp(r'[^0-9]'), '');
+      _appVersion = displayVersion;
       if (mounted) {
         setState(() {});
       }

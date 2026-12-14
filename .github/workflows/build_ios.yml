@@ -31,12 +31,12 @@ jobs:
 
       - name: 构建 iOS Release（不签名，无需证书）
         run: |
-          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+/./')
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+.*//')
           flutter build ios --release --no-codesign --dart-define=FULL_VERSION=$VERSION
 
       - name: 封装为 IPA
         run: |
-          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+/./')
+          VERSION=$(grep '^version:' pubspec.yaml | awk '{print $2}' | sed 's/+.*//')
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/
           zip -qr "ytt_smdc_flutter_${VERSION}.ipa" Payload

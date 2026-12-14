@@ -14,8 +14,9 @@ Write-Host ">>> iOS 测试辅助脚本（无 Mac 环境）..." -ForegroundColor 
 $pubspec = Get-Content "pubspec.yaml" | Select-String "^version:\s*(.+)"
 if ($pubspec) {
     $rawVersion = $pubspec.Matches[0].Groups[1].Value -replace '[\r\n\s]', ''
+    # 统一三段式版本名（如 1.0.3）用于文件名，与 build_apk.ps1 一致
     if ($rawVersion -match "^([^+]+)\+(.+)$") {
-        $fullVersion = "$($Matches[1]).$($Matches[2])"
+        $fullVersion = $Matches[1]
     } else {
         $fullVersion = $rawVersion
     }

@@ -15,7 +15,6 @@ import 'package:flutter_deer/util/log_upload_utils.dart';
 import 'package:flutter_deer/util/order_log_utils.dart';
 import 'package:flutter_deer/util/theme_utils.dart';
 import 'package:flutter_deer/util/toast_utils.dart';
-import 'package:package_info_plus/package_info_plus.dart';
 import 'package:sp_util/sp_util.dart';
 
 /// 个人中心/设置页（对齐 smdcapp PersonalCenterActivity）
@@ -92,17 +91,10 @@ class _PersonalCenterPageState extends State<PersonalCenterPage> {
     }
   }
 
-  /// 构建时通过 --dart-define=FULL_VERSION 注入的完整版本号（保留前导零）
-  static const _kFullVersion = String.fromEnvironment('FULL_VERSION');
-
   Future<void> _loadAppVersion() async {
     try {
-      final PackageInfo info = await PackageInfo.fromPlatform();
-      final String build = info.buildNumber;
-      final String fullVersion = _kFullVersion.isNotEmpty
-          ? _kFullVersion
-          : (build.isNotEmpty ? '${info.version}.$build' : info.version);
-      _appVersion = 'V$fullVersion';
+      final String displayVersion = await AppUpdateService.displayVersionName();
+      _appVersion = 'V$displayVersion';
       if (mounted) {
         setState(() {});
       }
