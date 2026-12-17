@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_deer/net/http_api.dart';
@@ -231,10 +233,19 @@ class AppUpdateService {
       if (showError) {
         Toast.show('检查更新失败，请稍后重试');
       }
-      return null;
+      rethrow;
     }
     stopwatch.stop();
-    final dynamic data = response.data;
+    dynamic data = response.data;
+    // iTunes Lookup 返回 Content-Type: text/javascript，Dio 默认转换器只对 JSON MIME 自动解码，
+    // 这里拿到的是原始字符串，需要手动 jsonDecode
+    if (data is String) {
+      try {
+        data = jsonDecode(data);
+      } catch (_) {
+        data = null;
+      }
+    }
     final dynamic results = data is Map ? data['results'] : null;
     final dynamic first =
         results is List && results.isNotEmpty ? results.first : null;
@@ -242,7 +253,8 @@ class AppUpdateService {
       FileLogWriter.instance.writeApiLog(
         method: 'GET',
         path: '/itunes/lookup',
-        result: '结果为空 (bundleId=$bundleId status=${response.statusCode})',
+        result: '结果为空 (bundleId=$bundleId status=${response.statusCode} '
+            'type=${response.data.runtimeType})',
         success: false,
         elapsedMs: stopwatch.elapsedMilliseconds,
         params: bundleId,

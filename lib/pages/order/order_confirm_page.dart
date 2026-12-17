@@ -1359,6 +1359,16 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     return item.unitCookExtra * item.priceQty + item.extraPrice + item.bagPrice;
   }
 
+  /// 明细折前总价（对齐 smdcapp PriceEngine.calculateAmount.oldrramt：
+  /// 原单价×数量 + 套餐加减价 + 做法/打包加价）
+  double _detailOldRrAmt(CartItem item, {required bool isComb}) {
+    final double sellprice =
+        item.customPrice ?? (item.product.price - item.unitCookExtra);
+    final double qty = item.isWeigh ? item.weighNum : item.qtyValue;
+    final double combAdd = isComb ? _comboAddTotal(item) : 0;
+    return _rd2(sellprice * qty + combAdd + _detailCookAddAmt(item));
+  }
+
   /// 打包做法文本（对齐 smdcapp CookHelper.createBagCookBean：
   /// 有打包费为"打包(￥66.0)"，零元打包为"打包"）
   String _bagCookText(CartItem item) {
@@ -1530,8 +1540,14 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         // 改价/改名改价后以改后价作为 sellprice 上传（对齐 smdcapp ChangeName/ChangePricePopup
         // 同步更新 sellprice），否则订单重算会回落到目录价，与单据/桌台记录金额不一致
         'sellprice': _rd2(item.customPrice ?? (item.product.price - item.unitCookExtra)),
-        'rrprice': isComb ? _rd2(_combMainRrPrice(item)) : _rd2(item.baseRrPrice),
+        // 赠送行现单价必须为 0（对齐 smdcapp PriceEngine：presentflag==1 → rrprice=0），
+        // 否则前台/PC 重算会员价时按 rrprice 汇总会把赠送菜算进应收
+        'rrprice': item.isGift
+            ? 0.0
+            : (isComb ? _rd2(_combMainRrPrice(item)) : _rd2(item.baseRrPrice)),
         'rramt': _rd2(item.totalPrice),
+        // 折前总价（对齐 smdcapp PriceEngine.calculateAmount → oldrramt）
+        'oldrramt': _detailOldRrAmt(item, isComb: isComb),
         'discount': item.uploadDiscount,
         // 基础促销（分类折扣/菜品折扣/特价菜）
         'jcmbillid': item.uploadJcmbillid,
@@ -1704,7 +1720,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         'qty': c.qty * item.qtyValue,
         'combsetqty': c.qty,
         'sellprice': _rd2(c.sellprice),
-        'rrprice': _rd2(c.sellprice),
+        // 套餐主行赠送时明细现单价同步为 0（对齐 smdcapp ProductBusiness.processGiveaway 子行处理）
+        'rrprice': item.isGift ? 0.0 : _rd2(c.sellprice),
         'rramt': 0,
         'discount': item.discount,
         'spec': c.specname,
@@ -1724,6 +1741,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         'unit': c.unit,
         'remark': '',
         'presentflag': item.isGift ? 1 : 0,
+        // 赠送子行需记录折前价，PC 重算金额时按 presentprice!=0 识别赠送行
+        'presentprice': item.isGift ? _rd2(c.sellprice) : 0,
         'hangflag': item.isSuspended ? 1 : 0,
         // 对齐 smdcapp：新下单商品 isPrint=true；挂起商品需 hashangflag=99 才会出挂起单
         'isPrint': true,
@@ -2110,8 +2129,13 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         // 改价/改名改价后以改后价作为 sellprice 上传（对齐 smdcapp ChangeName/ChangePricePopup
         // 同步更新 sellprice），否则订单重算会回落到目录价，与单据/桌台记录金额不一致
         'sellprice': _rd2(item.customPrice ?? (item.product.price - item.unitCookExtra)),
-        'rrprice': isComb ? _rd2(_combMainRrPrice(item)) : _rd2(item.baseRrPrice),
+        // 赠送行现单价必须为 0（对齐 smdcapp PriceEngine：presentflag==1 → rrprice=0）
+        'rrprice': item.isGift
+            ? 0.0
+            : (isComb ? _rd2(_combMainRrPrice(item)) : _rd2(item.baseRrPrice)),
         'rramt': _rd2(item.totalPrice),
+        // 折前总价（对齐 smdcapp PriceEngine.calculateAmount → oldrramt）
+        'oldrramt': _detailOldRrAmt(item, isComb: isComb),
         'discount': item.uploadDiscount,
         // 基础促销（分类折扣/菜品折扣/特价菜）
         'jcmbillid': item.uploadJcmbillid,

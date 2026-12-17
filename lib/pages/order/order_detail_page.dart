@@ -2046,6 +2046,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       target['presentflag'] = 1;
       target['rrprice'] = 0;
       target['rramt'] = 0;
+      // 赠送行折前单价（对齐 smdcapp：presentprice 不赋非 0 值 PC 重算会出问题）
+      target['presentprice'] = _toDouble(target['sellprice']);
       target['remark'] = give.remark;
       // 敏感操作备注：Web 菜品敏感操作明细的「原因」列取 operremark
       target['operremark'] = give.remark;
@@ -2062,6 +2064,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       giveItem['presentflag'] = 1;
       giveItem['rrprice'] = 0;
       giveItem['rramt'] = 0;
+      giveItem['presentprice'] = _toDouble(giveItem['sellprice']);
       giveItem['opertype'] = 3;
       giveItem['remark'] = give.remark;
       giveItem['operremark'] = give.remark;
@@ -2102,6 +2105,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     _detailList[idx]['presentflag'] = 0;
     _detailList[idx]['opertype'] = 0;
     _detailList[idx]['rrprice'] = _toDouble(item['sellprice']);
+    _detailList[idx]['presentprice'] = 0;
     _calcDownMemberPrice(_detailList[idx], _member);
     _detailList[idx]['updateflag'] = 1;
     Toast.show('取消赠送成功');
@@ -2622,6 +2626,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       item['presentflag'] = 1;
       item['rrprice'] = 0;
       item['rramt'] = 0;
+      item['presentprice'] = _toDouble(item['sellprice']);
       // R46：整单赠送同样标记赠送操作，供 Web 报表显示【赠】
       item['opertype'] = 3;
       item['operremark'] = give.remark;
