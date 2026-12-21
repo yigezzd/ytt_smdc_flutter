@@ -6,6 +6,7 @@ import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
 import 'package:flutter_deer/res/constant.dart';
 import 'package:flutter_deer/routers/fluro_navigator.dart';
+import 'package:flutter_deer/util/device_utils.dart';
 import 'package:flutter_deer/util/theme_utils.dart';
 import 'package:flutter_deer/util/toast_utils.dart';
 import 'package:sp_util/sp_util.dart';
@@ -247,7 +248,9 @@ class _ParamSettingPageState extends State<ParamSettingPage> {
           const SizedBox(height: 12),
           _buildSection('其他', [
             _buildSwitchItem('开启NFC', _enableNfc, _toggleNfc),
-            _buildSwitchItem('接单打印聚合码', _qyPrint, _toggleQyPrint),
+            // 接单打印聚合码功能未实现，iOS 端隐藏该项
+            if (!Device.isIOS)
+              _buildSwitchItem('接单打印聚合码', _qyPrint, _toggleQyPrint),
           ]),
         ],
       ),

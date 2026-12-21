@@ -8,8 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_deer/components/confirm_dialog.dart';
 import 'package:flutter_deer/components/member_coupon_sheet.dart';
 import 'package:flutter_deer/util/member_coupon_service.dart';
+import 'package:flutter_deer/util/member_limit_utils.dart';
 import 'package:flutter_deer/components/member_search_sheet.dart';
 import 'package:flutter_deer/components/verify_coupon_sheet.dart';
+import 'package:flutter_deer/db/dao/vip_type_dao.dart';
+import 'package:flutter_deer/db/entity/vip_type_entity.dart';
 import 'package:flutter_deer/db/sale_dao.dart';
 import 'package:flutter_deer/db/vip_dao.dart';
 import 'package:flutter_deer/net/connection_manager.dart';
@@ -203,6 +206,12 @@ class _SettlePageState extends State<SettlePage> {
   /// 当前录入的会员（对齐 smdcapp SettleActivity.memberBean）
   VipMember? _member;
 
+  /// 当前会员类型的每次消费限额配置（本地 t_vip_type，对齐 smdcapp PayDetailsLayout 查 VipType）
+  VipTypeEntity? _memberVipType;
+
+  /// 暂结历史支付记录（/fornowsale/getUpPayList，对齐 smdcapp upPayList）
+  List<Map<String, dynamic>> _priorPayList = <Map<String, dynamic>>[];
+
   /// 会员同步中（防重复点击）
   bool _memberSyncing = false;
 
@@ -226,14 +235,112 @@ class _SettlePageState extends State<SettlePage> {
   double get _memberCardBalance {
     final VipMember? member = _member;
     if (member == null) return 0;
+    final double balance = AmountCalcUtils.sub(member.nowmoney, _memberCardPaid);
+    return balance > 0 ? balance : 0;
+  }
+
+  /// 本单已录入的会员卡(02)收款合计（未上报服务端）
+  double get _memberCardPaid {
     double paid = 0;
     for (final Map<String, dynamic> e in _salePayWayList) {
       if (e['payid']?.toString() == '02') {
         paid = AmountCalcUtils.add(paid, _toDouble(e['payamt']));
       }
     }
-    final double balance = AmountCalcUtils.sub(member.nowmoney, paid);
-    return balance > 0 ? balance : 0;
+    return paid;
+  }
+
+  /// 会员类型每次消费限制（t_vip_type.salelimittype）本次可用上限：null 表示未启用/不设上限
+  ///
+  /// 口径对齐 smdcapp PayDetailsLayout.openMemberPayPage + MemberLimitUtils：
+  /// - 整单应收 = 已暂结部分应收 + 当前待支付（扣抹零），类型 3 按订单比例的计算基数
+  /// - 支付前余额 = 会员当前余额（录入 02 不就地扣减 member.nowmoney，已付另行统计）
+  /// - 已付 = 本单已录入 02 合计 + 暂结历史中同会员未撤销的 02 合计（恢复式：上限 − 已付）
+  double? get _memberSaleLimitCap {
+    final VipMember? member = _member;
+    final VipTypeEntity? vipType = _memberVipType;
+    if (member == null || vipType == null) return null;
+    if (!MemberLimitUtils.isCapEnabled(vipType.salelimittype)) return null;
+    final double orderPayable =
+        _rd2(_priorSettledRramt + _payAmt - _roundAmt);
+    final double paid =
+        AmountCalcUtils.add(_memberCardPaid, _priorMemberPaid);
+    return MemberLimitUtils.calcMemberPayCap(
+      limitType: vipType.salelimittype,
+      limitAmt: vipType.salelimitamt,
+      orderPayable: orderPayable,
+      balanceBeforePaid: member.nowmoney,
+      paid: paid,
+    );
+  }
+
+  /// 加载暂结历史（t_sale_payway_fornow，对齐 smdcapp PayDetailsLayout 查 getUpPayList）
+  ///
+  /// 仅正餐模式且已有 saleid 时查询；查询失败/异常按无暂结历史处理，不阻断结账
+  Future<void> _loadPriorPayList() async {
+    if (StoreModeUtils.getCurrentStoreModel() != StoreModeUtils.storeModelNormal) {
+      return;
+    }
+    final String saleid = widget.saleid;
+    if (saleid.isEmpty) return;
+    try {
+      final Map<String, dynamic> resp = await requestForm(
+        HttpApi.getUpPayList,
+        <String, dynamic>{'saleid': saleid},
+        showError: false,
+      );
+      final dynamic data = resp['data'] ?? resp['Data'];
+      List<Map<String, dynamic>> list = <Map<String, dynamic>>[];
+      if (data is List) {
+        list = data
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> e) => e.cast<String, dynamic>())
+            .toList();
+      } else if (data is Map && data['list'] is List) {
+        list = (data['list'] as List)
+            .whereType<Map<dynamic, dynamic>>()
+            .map((Map<dynamic, dynamic> e) => e.cast<String, dynamic>())
+            .toList();
+      }
+      if (!mounted || widget.saleid != saleid) return;
+      setState(() => _priorPayList = list);
+    } catch (_) {
+      // 查询失败按无暂结历史处理（与 smdcapp 一致）
+    }
+  }
+
+  /// 暂结历史中未撤销（paystatus != 2）的已结部分应收合计（对齐 smdcapp priorSettledRramt）
+  double get _priorSettledRramt {
+    double sum = 0;
+    for (final Map<String, dynamic> e in _priorPayList) {
+      if (_toInt(e['paystatus']) == 2) continue;
+      sum = AmountCalcUtils.add(sum, _toDouble(e['rramt']));
+    }
+    return sum;
+  }
+
+  /// 暂结历史中未撤销且属于当前会员的 02 已付合计（对齐 smdcapp priorMemberPaid）
+  double get _priorMemberPaid {
+    final String vipid = _member?.vipid ?? '';
+    if (vipid.isEmpty) return 0;
+    double sum = 0;
+    for (final Map<String, dynamic> e in _priorPayList) {
+      if (_toInt(e['paystatus']) == 2) continue;
+      if (e['payid']?.toString() != '02') continue;
+      if (e['vipid']?.toString() != vipid) continue;
+      sum = AmountCalcUtils.add(sum, _toDouble(e['payamt']));
+    }
+    return sum;
+  }
+
+  /// 按会员 typeid 查询会员类型的每次消费限额配置（查不到/异常返回 null，按不设上限处理）
+  Future<VipTypeEntity?> _queryMemberVipType(String typeid) async {
+    if (typeid.isEmpty) return null;
+    try {
+      return await VipTypeDao.instance.getByTypeid(typeid);
+    } catch (_) {
+      return null;
+    }
   }
 
   @override
@@ -299,6 +406,7 @@ class _SettlePageState extends State<SettlePage> {
     _applyRounding();
     _loadPayTypes();
     if (_canViewPromotion) _loadPromotions();
+    _loadPriorPayList();
     // 桌台快照中的会员只有 vipid/vipname 等基础信息，按 vipid 回查完整会员
     // （含 prefetype/discount）后重算会员价
     if (_member?.vipid.isNotEmpty ?? false) _loadFullMemberInfo();
@@ -535,8 +643,11 @@ class _SettlePageState extends State<SettlePage> {
       if (!mounted || full == null) return;
       // 请求期间已退出/切换会员时放弃回填
       if ((_member?.vipid ?? '') != vipid) return;
+      final VipTypeEntity? vipType = await _queryMemberVipType(full.typeid);
+      if (!mounted || (_member?.vipid ?? '') != vipid) return;
       setState(() {
         _member = full;
+        _memberVipType = vipType;
         _applyMemberBest(clearMemberMark: true);
         _recalcTotals();
         _applyRounding();
@@ -688,8 +799,11 @@ class _SettlePageState extends State<SettlePage> {
   Future<void> _loginMember(VipMember member) async {
     await _syncMemberToServer(member: member);
     if (!mounted) return;
+    final VipTypeEntity? vipType = await _queryMemberVipType(member.typeid);
+    if (!mounted) return;
     setState(() {
       _member = member;
+      _memberVipType = vipType;
       _selectedCoupon = null;
       // 切换会员后按基准价重算会员价（R21：会员价与活动价取最优）
       _restoreBaseDetails();
@@ -706,6 +820,7 @@ class _SettlePageState extends State<SettlePage> {
     if (!mounted) return;
     setState(() {
       _member = null;
+      _memberVipType = null;
       _selectedCoupon = null;
       _restoreBaseDetails();
       // 退出会员后清除会员价标记，恢复原价/活动价（对齐 smdcapp 重新定价）
@@ -961,12 +1076,19 @@ class _SettlePageState extends State<SettlePage> {
     // 余额需扣除本单已录入的会员卡收款，避免重复抵扣（对齐 smdcapp memberPay）
     double maxPay = _dsMoney;
     if (_payId == '02') {
+      // 会员类型每次消费限制（按储值金额/储值比例/按订单比例，对齐 smdcapp MemberLimitUtils）
+      final double? saleCap = _memberSaleLimitCap;
+      if (saleCap != null && saleCap <= 0.005) {
+        Toast.show('当前会员本次可用额度不足');
+        return;
+      }
       final double balance = _memberCardBalance;
       if (balance <= 0.005) {
         Toast.show('会员余额不足，请使用其他支付方式');
         return;
       }
       if (balance < maxPay) maxPay = balance;
+      if (saleCap != null && saleCap < maxPay) maxPay = saleCap;
     }
 
     // 现金/其他支付：弹金额输入框（对齐 smdcapp showChangePricePop → PricePopup）
@@ -975,6 +1097,16 @@ class _SettlePageState extends State<SettlePage> {
       initialAmount: _payId == '02' ? maxPay : null,
     );
     if (inputAmt == null || inputAmt <= 0 || !mounted) return;
+
+    // 会员类型每次消费限额生效时，输入超过本次可用额度直接拦截（文案对齐 smdcapp），
+    // 其余仍按原逻辑（会员卡按余额部分支付、现金找零）
+    if (_payId == '02' && inputAmt > maxPay + 0.005) {
+      final double? saleCap = _memberSaleLimitCap;
+      if (saleCap != null && saleCap < _memberCardBalance - 0.005) {
+        Toast.show('会员可使用余额【${_formatAmt(maxPay)}】不足');
+        return;
+      }
+    }
 
     // 现金多收（对齐 smdcapp PricePopup 全支付分支 + getPayWayBean）：
     // 收款额记顾客递付金额，找零单列；主表 payment 含递付额、changeamt 为找零，
