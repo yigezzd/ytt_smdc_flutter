@@ -16,6 +16,7 @@ import 'package:flutter_deer/db/dao/mp_master_dao.dart';
 import 'package:flutter_deer/db/dao/mp_product_or_type_dao.dart';
 import 'package:flutter_deer/db/dao/mp_rule_dao.dart';
 import 'package:flutter_deer/db/dao/table_type_dao.dart';
+import 'package:flutter_deer/db/dao/vip_info_dao.dart';
 import 'package:flutter_deer/db/dao/vip_type_dao.dart';
 import 'package:flutter_deer/db/entity/mp_master_entity.dart';
 import 'package:flutter_deer/db/entity/mp_product_or_type_entity.dart';
@@ -135,6 +136,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   /// 整单打折后随主单/内嵌 tmp 上传，null 表示未操作过沿用桌台 tmp 原值
   double? _servicediscount;
 
+  /// 当前 _detailList / 服务端服务费是否来自主设备（PC WPF）接口
+  bool _lastLoadFromMaster = false;
+
   @override
   void initState() {
     super.initState();
@@ -206,6 +210,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     setState(() => _loading = true);
     try {
       final bool useMaster = ConnectionManager.pcAlive;
+      bool fromMaster = useMaster;
       Map<String, dynamic> resp;
 
       if (useMaster) {
@@ -243,6 +248,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             HttpApi.getSaleTmpDetail,
             <String, dynamic>{'saleid': fallbackSaleid},
           );
+          fromMaster = false;
         }
       } else {
         // 对齐 smdcapp OrderDetailActivity: saleid 优先取桌台 tmp.saleid
@@ -313,7 +319,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
             }
           }
         }
-        await _parseOrderData(data);
+        _lastLoadFromMaster = fromMaster;
+        await _parseOrderData(data, fromMaster: fromMaster);
       } else {
         Toast.show('获取订单详情失败');
       }
@@ -329,7 +336,10 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   }
 
   /// 解析 PlacedOrderBean 数据（对齐 smdcapp initObserve + showData + showAllPriceInfo）
-  Future<void> _parseOrderData(Map<String, dynamic> data) async {
+  Future<void> _parseOrderData(
+    Map<String, dynamic> data, {
+    bool fromMaster = false,
+  }) async {
     // 明细列表
     final dynamic rawList = data['detailList'];
     if (rawList is List) {
@@ -443,9 +453,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     // 单品重算（含会员价）+ 金额汇总（对齐 smdcapp ShoppingCartUtil.getDownPrice）
     _applyMemberPricing();
 
-    // 服务端未返回服务费时按桌台类型本地计算，并应用会员附加费折扣
-    // （对齐 smdcapp calcTableServiceMoneyV2 + Arith.showAllPriceInfo fjfdiscount）；
-    await _refreshServiceAmt();
+    // 主设备返回的服务费已按 PC CalcServiceAmt 计算（含附加费折扣）时优先沿用；
+    // 云服务或未返回时按本地对齐 PC 的规则计算并应用附加费折扣
+    await _refreshServiceAmt(fromMaster: fromMaster);
 
     // R17/R78：低消按菜品 minsaleflag 过滤后本地重算，
     // 关闭“计入低消”的菜品不再计入，同时兼容服务端配置变更
@@ -454,20 +464,36 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   }
 
   /// 当前会员类型配置（含附加费折扣 fjflag/fjfdiscount）
+  ///
+  /// 对齐 PC QueryVIPTypeByVipID：typeid 未加载时按 vipid 查本地 t_vip_info 取 typeid，
+  /// 再查本地 t_vip_type，无需等待 vip/getList 网络返回。
   Future<VipTypeEntity?> _getCurrentVipType() async {
-    final String typeid = _member?.typeid ?? '';
-    if (typeid.isEmpty) return null;
+    final Map<String, dynamic>? tmp =
+        widget.tableJson?['tmp'] as Map<String, dynamic>?;
+    final String vipid =
+        _member?.vipid.isNotEmpty == true ? _member!.vipid : (tmp?['vipid']?.toString() ?? '');
+    if (vipid.isEmpty) return null;
     try {
+      String typeid = _member?.typeid ?? '';
+      if (typeid.isEmpty) {
+        typeid = (await VipInfoDao.instance.getByVipid(vipid))?.typeid ?? '';
+      }
+      if (typeid.isEmpty) return null;
       return await VipTypeDao.instance.getByTypeid(typeid);
     } catch (_) {
       return null;
     }
   }
 
-  /// 按当前会员附加费折扣重算服务费（对齐 smdcapp Arith.showAllPriceInfo）
+  /// 重算服务费并应用服务费折扣（对齐 PC CalcServiceAmt + smdcapp fjfdiscount）
   ///
-  /// 类型 1-4 本地重算并对本地服务费打折；5/6 依赖时段表，保留服务端金额避免重复打折。
-  Future<void> _refreshServiceAmt() async {
+  /// - [forceRecalc] 本地会员/整单折扣变更及上传前为 true，强制按当前本地状态重算；
+  /// - 非强制刷新且 [fromMaster] 为 true 时，主设备已返回非零服务费优先沿用（PC 已按自身精度算好）；
+  /// - 类型 5/6 本地不支持计算，保留服务端金额避免误改。
+  Future<void> _refreshServiceAmt({
+    bool forceRecalc = false,
+    bool fromMaster = false,
+  }) async {
     final Map<String, dynamic>? tmpRaw =
         widget.tableJson?['tmp'] as Map<String, dynamic>?;
     final String tableTypeId = tmpRaw?['tabletypeid']?.toString() ??
@@ -479,30 +505,20 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       tableTypeId: tableTypeId,
     );
     final VipTypeEntity? vipType = await _getCurrentVipType();
-    final bool hasServiceFlag =
-        AmountCalcUtils.hasServiceFeeFlag(_detailList);
-    final double discountedFee =
-        AmountCalcUtils.applyVipFjDiscount(
-      await AmountCalcUtils.calcTableServiceFee(
-            tmp: tmpRaw,
-            tableTypeId: tableTypeId,
-            saleMoney: hasServiceFlag
-                ? AmountCalcUtils.calcServiceBaseAmount(
-                    detailList: _detailList,
-                    serviceamtflag: svcType?.serviceamtflag ?? 1,
-                  )
-                : _round2(_dishAmt - _disAmt),
-            tableType: svcType,
-          ),
-      vipType,
+    final double? localFee = await AmountCalcUtils.calcLocalVipServiceFee(
+      tmp: tmpRaw,
+      tableTypeId: tableTypeId,
+      detailList: _detailList,
+      vipType: vipType,
+      tableType: svcType,
+      servicediscount: _servicediscount,
     );
-    final int svcTypeVal = svcType?.servicetype ?? 0;
-    if (svcTypeVal < 1 || svcTypeVal > 4) return;
-    if (hasServiceFlag) {
-      _serviceAmt = discountedFee;
-    } else if (_serviceAmt == 0 && discountedFee > 0) {
-      _serviceAmt = discountedFee;
+    if (localFee == null) return;
+    if (!forceRecalc && fromMaster) {
+      if (_serviceAmt == 0 && localFee != 0) _serviceAmt = localFee;
+      return;
     }
+    _serviceAmt = localFee;
   }
 
   /// 按明细当前实收（rramt，会员价/促销折后）重算低消差
@@ -511,6 +527,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   /// 会员价录入后菜品实收变小、低消差随之增大；若上传主单仍带折前基数算出的
   /// 低消/应收，服务端桌台金额会与结账页重算结果不一致，结账时误报“订单金额已更新”。
   Future<void> _recalcLowAmt() async {
+    // 已预结/暂结状态不收低消（对齐 PC CalcLowAmt tablestatus == PrePaid(3) 返回 0）
+    final Map<String, dynamic>? lowTmp =
+        widget.tableJson?['tmp'] as Map<String, dynamic>?;
+    if (_toInt(lowTmp?['tablestatus']) == 3) {
+      _lowAmt = 0;
+      return;
+    }
     bool hasMinSaleFlag = false;
     double lowBase = 0;
     for (final Map<String, dynamic> b in _detailList) {
@@ -583,7 +606,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
           _applyMemberPricing();
         }
       });
-      await _refreshServiceAmt();
+      await _refreshServiceAmt(fromMaster: _lastLoadFromMaster);
       if (!mounted) return;
       await _recalcLowAmt();
       if (!mounted) return;
@@ -1172,7 +1195,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         _applyMemberPricing(clearMemberMark: true);
       }
     });
-    await _refreshServiceAmt();
+    await _refreshServiceAmt(forceRecalc: true);
     if (!mounted) return;
     await _recalcLowAmt();
     if (!mounted) return;
@@ -1197,7 +1220,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         _applyMemberPricing(clearMemberMark: true);
       }
     });
-    await _refreshServiceAmt();
+    await _refreshServiceAmt(forceRecalc: true);
     if (!mounted) return;
     await _recalcLowAmt();
     if (!mounted) return;
@@ -1477,7 +1500,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       // 会员价/退菜等改变菜品实收后，必须按折后基数重算低消差再上传
       // （对齐 smdcapp updateMember → calculateOrderSummaryFull）：
       // 否则服务端 tmp.amt 与结账页重算金额不一致，结账误报“订单金额已更新”
-      await _refreshServiceAmt();
+      await _refreshServiceAmt(forceRecalc: true);
       await _recalcLowAmt();
       _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
 

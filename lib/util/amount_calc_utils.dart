@@ -300,36 +300,74 @@ class AmountCalcUtils {
     return false;
   }
 
-  /// 服务费基数：只统计开启收服务费的菜品（对齐 smdcapp Arith.showAllPriceInfo）
+  /// 套餐子行判定（对齐 PC SaleMasterTmpBusiness.IsCombDetail 并兼容 Flutter 明细字段）
+  static bool isCombDetailRow(Map<String, dynamic> b) {
+    if (_toInt(b['combflag']) == 1) return false;
+    if ((b['combgroupid']?.toString() ?? '').isNotEmpty) return true;
+    return (b['combproductid']?.toString() ?? '').isNotEmpty &&
+        (b['combid']?.toString() ?? '').isNotEmpty;
+  }
+
+  /// 服务费基数：只统计开启收服务费的菜品（对齐 PC amtByServiceFeeFlag / retailamtByServiceFeeFlag）
   ///
-  /// - servicefeeflag==1 才计入，关闭的菜品不参与，全部关闭时基数为 0；
+  /// - servicefeeflag==1 才计入，关闭的菜品不参与，全部关闭时基数为 0（不回退整单金额）；
   /// - 按消费金额计费且 serviceamtflag==1 时取折前 oldrramt，否则取折后 rramt；
-  /// - 套餐子行金额已并入主套餐行，跳过避免重复统计。
+  /// - 跳过套餐子行与未纳入本次结算的已暂结明细；按微单位累加避免浮点累加误差。
   static double calcServiceBaseAmount({
     required List<Map<String, dynamic>> detailList,
     required int serviceamtflag,
+    bool withFornowFlag = false,
   }) {
-    double base = 0;
+    int microSum = 0;
     for (final Map<String, dynamic> b in detailList) {
-      if ((b['combproductid']?.toString() ?? '').isNotEmpty &&
-          (b['combid']?.toString() ?? '').isNotEmpty) {
+      if (!withFornowFlag &&
+          (b['fornowid']?.toString() ?? '').isNotEmpty) {
         continue;
       }
+      if (isCombDetailRow(b)) continue;
       if (_toInt(b['servicefeeflag']) != 1) continue;
       final double amt = serviceamtflag == 1
-          ? _toDouble(b['oldrramt'] ?? b['rramt'])
-          : _toDouble(b['rramt'] ?? b['oldrramt']);
-      base = _round2By(base + amt);
+          ? _toDouble(b['oldrramt'] ?? b['sellamt'] ?? b['rramt'])
+          : _toDouble(b['rramt']);
+      microSum += (amt * 1000000).round();
     }
-    return base;
+    return microSum / 1000000.0;
   }
 
-  /// 台桌服务费（按桌台类型/附加费配置计算）
+  /// 四舍六入五成双保留 2 位小数（对齐 C# decimal Math.Round(x, 2) 默认 ToEven 规则）
+  static double round2ToEven(double value) {
+    if (!value.isFinite) return value;
+    final String s = value.abs().toStringAsFixed(8);
+    final List<String> parts = s.split('.');
+    final int whole =
+        int.parse(parts[0]) * 100 + int.parse(parts[1].substring(0, 2));
+    final int rest = int.parse(parts[1].substring(2));
+    int result = whole;
+    if (rest > 500000 || (rest == 500000 && whole.isOdd)) result++;
+    final double r = result / 100.0;
+    return value < 0 ? -r : r;
+  }
+
+  /// 四舍五入保留 2 位小数（对齐 BigDecimal.setScale(2, HALF_UP)，负数远离零进位）
+  static double round2HalfUp(double value) {
+    if (!value.isFinite) return value;
+    final String s = value.abs().toStringAsFixed(8);
+    final List<String> parts = s.split('.');
+    int whole =
+        int.parse(parts[0]) * 100 + int.parse(parts[1].substring(0, 2));
+    final int rest = int.parse(parts[1].substring(2));
+    if (rest >= 500000) whole++;
+    final double r = whole / 100.0;
+    return value < 0 ? -r : r;
+  }
+
+  /// 台桌基础服务费（未打任何折扣，对齐 PC SaleMasterTmpBusiness.CalcServiceAmt 的 switch 段）
   ///
   /// [tmp] 订单 tmp（提供 additionid / personnum / billdate / servicebegintime / serviceendtime）
   /// [tableTypeId] 桌台 tabletypeid（未开附加费或无 additionid 时使用）
   /// [saleMoney] 服务费基数：按消费金额时传 [calcServiceBaseAmount] 的结果
   /// [tableType] 已解析的服务费配置，传入可避免重复查库
+  /// [withFornowFlag] 是否最终结算（对齐 PC：false 时已预结桌台固定/按人服务费为 0）
   ///
   /// servicetype：1=按消费金额百分比 2=指定金额 3=按小时 4=按人
   /// 5（起步递增）/6（时段区间）需附加费区间表，此处返回 0 由服务端结果兜底。
@@ -338,6 +376,7 @@ class AmountCalcUtils {
     required String tableTypeId,
     required double saleMoney,
     TableTypeEntity? tableType,
+    bool withFornowFlag = false,
   }) async {
     // 仅正餐模式收取服务费（对齐 smdcapp: getCurrentStoremodel() != 2 直接返回 0）
     if (StoreModeUtils.getCurrentStoreModel() != StoreModeUtils.storeModelNormal) {
@@ -347,15 +386,27 @@ class AmountCalcUtils {
     final TableTypeEntity? type = tableType ??
         await resolveServiceConfig(tmp: tmp, tableTypeId: tableTypeId);
     if (type == null || type.servicetype == 0) return 0;
-    final double serviceamt = type.serviceamt;
+    // 待清桌台不收服务费（对齐 PC tablestatus == ToBeCleared(4)）
+    final int tablestatus = _toInt(tmp?['tablestatus']);
+    if (tablestatus == 4) return 0;
 
+    int tableCount = 1;
+    if (_toInt(tmp?['unionPayFlag']) == 1) {
+      final String unionIds = tmp?['unionTableIds']?.toString() ?? '';
+      final int n = unionIds.isEmpty ? 0 : unionIds.split(',').length;
+      if (n > 0) tableCount = n;
+    }
+
+    final double serviceamt = type.serviceamt;
     switch (type.servicetype) {
       case 1:
-        return _round2By(mul(saleMoney, serviceamt / 100));
+        if (serviceamt <= 0 || serviceamt > 100) return 0;
+        // PC：Math.Round(amt * serviceamt / 100, 2)（decimal ToEven）
+        return round2ToEven(saleMoney * serviceamt / 100);
       case 2:
-        return _round2By(serviceamt);
+        if (tablestatus == 3 && !withFornowFlag) return 0;
+        return round2HalfUp(serviceamt * tableCount);
       case 3:
-        // 按小时计费：手动模式未开始计费时返回 0
         final bool auto = type.automaticflag == 1;
         String begin = tmp?['servicebegintime']?.toString() ?? '';
         if (!auto && begin.isEmpty) return 0;
@@ -365,60 +416,82 @@ class AmountCalcUtils {
         final DateTime endTime = _parseDateTime(end) ?? DateTime.now();
         if (beginTime == null) return 0;
         final int intervalMs = endTime.difference(beginTime).inMilliseconds;
+        if (intervalMs <= 0) return 0;
         int hour = intervalMs ~/ (1000 * 60 * 60);
         final int minu = (intervalMs % (1000 * 60 * 60)) ~/ (1000 * 60);
         // 超过 excesstime 分钟算一小时
         if (minu >= type.excesstime) hour++;
-        return _round2By(mul(hour.toDouble(), serviceamt));
+        return round2HalfUp(hour * serviceamt * tableCount);
       case 4:
-        final int personNum =
-            int.tryParse(tmp?['personnum']?.toString() ?? '') ?? 0;
-        return _round2By(mul(serviceamt, personNum > 0 ? personNum.toDouble() : 1.0));
+        if (tablestatus == 3 && !withFornowFlag) return 0;
+        final double personNum = tmp?['personnum'] == null
+            ? 1.0
+            : _toDouble(tmp?['personnum']);
+        return round2HalfUp(serviceamt * personNum);
       default:
         // 5/6 起步递增与时段区间配置依赖附加费区间表，本地不计算，沿用服务端结果
         return 0;
     }
   }
 
-  /// 会员附加费（服务费）折扣（对齐 smdcapp Arith.showAllPriceInfo：
-  /// VipType.fjflag==1 时按 fjfdiscount 百分比折扣，未开启或无会员不打折）
+  /// 会员附加费（服务费）折扣（对齐 smdcapp fjflag==1 与 PC fjfdiscount!=0、2 位 ToEven）
   static double applyVipFjDiscount(double serviceMoney, VipTypeEntity? vipType) {
-    if (vipType == null || vipType.fjflag != 1 || serviceMoney == 0) {
+    if (vipType == null ||
+        vipType.fjflag != 1 ||
+        vipType.fjfdiscount == 0 ||
+        serviceMoney == 0) {
       return serviceMoney;
     }
-    return _round2By(serviceMoney * vipType.fjfdiscount / 100);
+    return round2ToEven(serviceMoney * vipType.fjfdiscount / 100);
   }
 
-  /// 本地计算服务费（类型 1-4）并应用会员附加费折扣；
+  /// 本地计算服务费（类型 1-4）并应用服务费折扣；
   /// 返回 null 表示服务费类型为 5/6 等本地不支持类型，由调用方沿用服务端金额兜底。
+  ///
+  /// 折扣优先级与 PC CalcServiceAmt 一致（互斥，不叠加）：
+  /// 1. 手动服务费 tmp.serviceamtByHand（非空且 != -1）直接生效，不再打折；
+  /// 2. tmp.servicediscount（非 0 且非 100）按整单服务费折扣率折算；
+  /// 3. 会员类型 fjflag==1 且 fjfdiscount!=0 时按 fjfdiscount 折算。
   static Future<double?> calcLocalVipServiceFee({
     required Map<String, dynamic>? tmp,
     required String tableTypeId,
     required List<Map<String, dynamic>> detailList,
-    required double fallbackDishPay,
     VipTypeEntity? vipType,
     TableTypeEntity? tableType,
+    double? servicediscount,
+    bool withFornowFlag = false,
   }) async {
     final TableTypeEntity? svcType = tableType ??
         await resolveServiceConfig(tmp: tmp, tableTypeId: tableTypeId);
     final int svcTypeVal = svcType?.servicetype ?? 0;
     if (svcTypeVal < 1 || svcTypeVal > 4) return null;
-    final double saleMoney = hasServiceFeeFlag(detailList)
-        ? calcServiceBaseAmount(
-            detailList: detailList,
-            serviceamtflag: svcType?.serviceamtflag ?? 1,
-          )
-        : _round2By(fallbackDishPay);
-    final double fee = await calcTableServiceFee(
+
+    // 手动服务费优先（对齐 PC serviceamtByHand != -1 直接赋值；空串/0 默认缺省不算手动值）
+    final dynamic handRaw = tmp?['serviceamtByHand'];
+    if (handRaw != null && handRaw.toString().trim().isNotEmpty) {
+      final double hand = _toDouble(handRaw);
+      if (hand != -1) return round2HalfUp(hand);
+    }
+
+    final double saleMoney = calcServiceBaseAmount(
+      detailList: detailList,
+      serviceamtflag: svcType?.serviceamtflag ?? 1,
+      withFornowFlag: withFornowFlag,
+    );
+    final double base = await calcTableServiceFee(
       tmp: tmp,
       tableTypeId: tableTypeId,
       saleMoney: saleMoney,
       tableType: svcType,
+      withFornowFlag: withFornowFlag,
     );
-    return applyVipFjDiscount(fee, vipType);
-  }
 
-  static double _round2By(double v) => (v * 100).roundToDouble() / 100;
+    final double sd = servicediscount ?? _toDouble(tmp?['servicediscount']);
+    if (sd != 0 && sd != 100) {
+      return round2ToEven(base * sd / 100);
+    }
+    return applyVipFjDiscount(base, vipType);
+  }
 
   static int _toInt(dynamic v) {
     if (v is int) return v;

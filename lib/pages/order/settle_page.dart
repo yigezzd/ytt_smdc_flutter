@@ -597,7 +597,6 @@ class _SettlePageState extends State<SettlePage> {
       tmp: tmpRaw,
       tableTypeId: tableTypeId,
       detailList: widget.detailList,
-      fallbackDishPay: _dishAmt - _disAmt,
       vipType: vipType,
     );
     return fee ?? _serviceAmt;
@@ -671,12 +670,9 @@ class _SettlePageState extends State<SettlePage> {
       if ((_member?.vipid ?? '') != vipid) return;
       final VipTypeEntity? vipType = await _queryMemberVipType(full.typeid);
       if (!mounted || (_member?.vipid ?? '') != vipid) return;
-      final double serviceAmt = await _calcServiceAmtForVipType(vipType);
-      if (!mounted || (_member?.vipid ?? '') != vipid) return;
       setState(() {
         _member = full;
         _memberVipType = vipType;
-        _applyServiceAmtChange(serviceAmt);
         _applyMemberBest(clearMemberMark: true);
         _recalcTotals();
         _applyRounding();
