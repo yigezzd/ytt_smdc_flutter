@@ -2,6 +2,7 @@ import 'dart:math';
 
 import 'package:flutter_deer/db/dao/table_type_dao.dart';
 import 'package:flutter_deer/db/entity/table_type_entity.dart';
+import 'package:flutter_deer/db/entity/vip_type_entity.dart';
 import 'package:flutter_deer/util/params_sp_utils.dart';
 import 'package:flutter_deer/util/store_mode_utils.dart';
 
@@ -377,6 +378,44 @@ class AmountCalcUtils {
         // 5/6 起步递增与时段区间配置依赖附加费区间表，本地不计算，沿用服务端结果
         return 0;
     }
+  }
+
+  /// 会员附加费（服务费）折扣（对齐 smdcapp Arith.showAllPriceInfo：
+  /// VipType.fjflag==1 时按 fjfdiscount 百分比折扣，未开启或无会员不打折）
+  static double applyVipFjDiscount(double serviceMoney, VipTypeEntity? vipType) {
+    if (vipType == null || vipType.fjflag != 1 || serviceMoney == 0) {
+      return serviceMoney;
+    }
+    return _round2By(serviceMoney * vipType.fjfdiscount / 100);
+  }
+
+  /// 本地计算服务费（类型 1-4）并应用会员附加费折扣；
+  /// 返回 null 表示服务费类型为 5/6 等本地不支持类型，由调用方沿用服务端金额兜底。
+  static Future<double?> calcLocalVipServiceFee({
+    required Map<String, dynamic>? tmp,
+    required String tableTypeId,
+    required List<Map<String, dynamic>> detailList,
+    required double fallbackDishPay,
+    VipTypeEntity? vipType,
+    TableTypeEntity? tableType,
+  }) async {
+    final TableTypeEntity? svcType = tableType ??
+        await resolveServiceConfig(tmp: tmp, tableTypeId: tableTypeId);
+    final int svcTypeVal = svcType?.servicetype ?? 0;
+    if (svcTypeVal < 1 || svcTypeVal > 4) return null;
+    final double saleMoney = hasServiceFeeFlag(detailList)
+        ? calcServiceBaseAmount(
+            detailList: detailList,
+            serviceamtflag: svcType?.serviceamtflag ?? 1,
+          )
+        : _round2By(fallbackDishPay);
+    final double fee = await calcTableServiceFee(
+      tmp: tmp,
+      tableTypeId: tableTypeId,
+      saleMoney: saleMoney,
+      tableType: svcType,
+    );
+    return applyVipFjDiscount(fee, vipType);
   }
 
   static double _round2By(double v) => (v * 100).roundToDouble() / 100;

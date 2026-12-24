@@ -16,10 +16,12 @@ import 'package:flutter_deer/db/dao/mp_master_dao.dart';
 import 'package:flutter_deer/db/dao/mp_product_or_type_dao.dart';
 import 'package:flutter_deer/db/dao/mp_rule_dao.dart';
 import 'package:flutter_deer/db/dao/table_type_dao.dart';
+import 'package:flutter_deer/db/dao/vip_type_dao.dart';
 import 'package:flutter_deer/db/entity/mp_master_entity.dart';
 import 'package:flutter_deer/db/entity/mp_product_or_type_entity.dart';
 import 'package:flutter_deer/db/entity/mp_rule_entity.dart';
 import 'package:flutter_deer/db/entity/table_type_entity.dart';
+import 'package:flutter_deer/db/entity/vip_type_entity.dart';
 import 'package:flutter_deer/net/connection_manager.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
@@ -441,56 +443,66 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     // 单品重算（含会员价）+ 金额汇总（对齐 smdcapp ShoppingCartUtil.getDownPrice）
     _applyMemberPricing();
 
-    // 服务端未返回服务费时按桌台类型本地计算（对齐 smdcapp calcTableServiceMoneyV2）；
-    // R68：服务费只按开启“收服务费”的菜品金额计算，菜品关闭后不再收费
-    {
-      final Map<String, dynamic>? tmpRaw =
-          widget.tableJson?['tmp'] as Map<String, dynamic>?;
-      final String tableTypeId = tmpRaw?['tabletypeid']?.toString() ??
-          widget.tableJson?['tabletypeid']?.toString() ??
-          '';
-      final TableTypeEntity? svcType =
-          await AmountCalcUtils.resolveServiceConfig(
-        tmp: tmpRaw,
-        tableTypeId: tableTypeId,
-      );
-      final bool hasServiceFlag =
-          AmountCalcUtils.hasServiceFeeFlag(_detailList);
-      // R68：按消费金额时只统计开启“收服务费”的菜品，关闭的菜品不计入，
-      // 全部关闭（如单菜桌台）时基数为 0，服务费为 0（对齐 smdcapp Arith.showAllPriceInfo）
-      final double saleMoney = hasServiceFlag
-          ? AmountCalcUtils.calcServiceBaseAmount(
-              detailList: _detailList,
-              serviceamtflag: svcType?.serviceamtflag ?? 1,
-            )
-          : _round2(_dishAmt - _disAmt);
-      final double fee = await AmountCalcUtils.calcTableServiceFee(
-        tmp: tmpRaw,
-        tableTypeId: tableTypeId,
-        saleMoney: saleMoney,
-        tableType: svcType,
-      );
-      // 本地仅实现类型 1-4；5/6 依赖附加费时段表，沿用服务端金额
-      final int svcTypeVal = svcType?.servicetype ?? 0;
-      final bool locallyCalc =
-          hasServiceFlag && svcTypeVal >= 1 && svcTypeVal <= 4;
-      if (locallyCalc) {
-        // 明细带服务费标志时以本地计算为准（含关闭后归零）
-        _serviceAmt = fee;
-        _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
-      } else if (svcTypeVal >= 1 &&
-          svcTypeVal <= 4 &&
-          _serviceAmt == 0 &&
-          fee > 0) {
-        _serviceAmt = fee;
-        _payAmt = _round2(_payAmt + fee);
-      }
-    }
+    // 服务端未返回服务费时按桌台类型本地计算，并应用会员附加费折扣
+    // （对齐 smdcapp calcTableServiceMoneyV2 + Arith.showAllPriceInfo fjfdiscount）；
+    await _refreshServiceAmt();
 
     // R17/R78：低消按菜品 minsaleflag 过滤后本地重算，
     // 关闭“计入低消”的菜品不再计入，同时兼容服务端配置变更
     await _recalcLowAmt();
     _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
+  }
+
+  /// 当前会员类型配置（含附加费折扣 fjflag/fjfdiscount）
+  Future<VipTypeEntity?> _getCurrentVipType() async {
+    final String typeid = _member?.typeid ?? '';
+    if (typeid.isEmpty) return null;
+    try {
+      return await VipTypeDao.instance.getByTypeid(typeid);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// 按当前会员附加费折扣重算服务费（对齐 smdcapp Arith.showAllPriceInfo）
+  ///
+  /// 类型 1-4 本地重算并对本地服务费打折；5/6 依赖时段表，保留服务端金额避免重复打折。
+  Future<void> _refreshServiceAmt() async {
+    final Map<String, dynamic>? tmpRaw =
+        widget.tableJson?['tmp'] as Map<String, dynamic>?;
+    final String tableTypeId = tmpRaw?['tabletypeid']?.toString() ??
+        widget.tableJson?['tabletypeid']?.toString() ??
+        '';
+    final TableTypeEntity? svcType =
+        await AmountCalcUtils.resolveServiceConfig(
+      tmp: tmpRaw,
+      tableTypeId: tableTypeId,
+    );
+    final VipTypeEntity? vipType = await _getCurrentVipType();
+    final bool hasServiceFlag =
+        AmountCalcUtils.hasServiceFeeFlag(_detailList);
+    final double discountedFee =
+        AmountCalcUtils.applyVipFjDiscount(
+      await AmountCalcUtils.calcTableServiceFee(
+            tmp: tmpRaw,
+            tableTypeId: tableTypeId,
+            saleMoney: hasServiceFlag
+                ? AmountCalcUtils.calcServiceBaseAmount(
+                    detailList: _detailList,
+                    serviceamtflag: svcType?.serviceamtflag ?? 1,
+                  )
+                : _round2(_dishAmt - _disAmt),
+            tableType: svcType,
+          ),
+      vipType,
+    );
+    final int svcTypeVal = svcType?.servicetype ?? 0;
+    if (svcTypeVal < 1 || svcTypeVal > 4) return;
+    if (hasServiceFlag) {
+      _serviceAmt = discountedFee;
+    } else if (_serviceAmt == 0 && discountedFee > 0) {
+      _serviceAmt = discountedFee;
+    }
   }
 
   /// 按明细当前实收（rramt，会员价/促销折后）重算低消差
@@ -570,6 +582,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         if (_detailList.isNotEmpty) {
           _applyMemberPricing();
         }
+      });
+      await _refreshServiceAmt();
+      if (!mounted) return;
+      await _recalcLowAmt();
+      if (!mounted) return;
+      setState(() {
+        _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
       });
     } catch (_) {}
   }
@@ -1153,6 +1172,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
         _applyMemberPricing(clearMemberMark: true);
       }
     });
+    await _refreshServiceAmt();
+    if (!mounted) return;
+    await _recalcLowAmt();
+    if (!mounted) return;
+    setState(() {
+      _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
+    });
     await _postMemberPriceChange();
   }
 
@@ -1170,6 +1196,13 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       if (_detailList.isNotEmpty) {
         _applyMemberPricing(clearMemberMark: true);
       }
+    });
+    await _refreshServiceAmt();
+    if (!mounted) return;
+    await _recalcLowAmt();
+    if (!mounted) return;
+    setState(() {
+      _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
     });
     await _postMemberPriceChange();
   }
@@ -1444,6 +1477,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       // 会员价/退菜等改变菜品实收后，必须按折后基数重算低消差再上传
       // （对齐 smdcapp updateMember → calculateOrderSummaryFull）：
       // 否则服务端 tmp.amt 与结账页重算金额不一致，结账误报“订单金额已更新”
+      await _refreshServiceAmt();
       await _recalcLowAmt();
       _payAmt = _round2(_dishAmt - _disAmt + _serviceAmt + _lowAmt);
 
