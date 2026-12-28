@@ -587,6 +587,9 @@ class _SettlePageState extends State<SettlePage> {
   }
 
   /// 计算当前会员附加费折扣后的服务费（类型 5/6 不支持本地计算时沿用原服务费）
+  ///
+  /// 对齐 PC PayManageViewModel：仅暂结(_isZanjie=true)按 withFornowFlag=false 计算，
+  /// 最终结算传 true（预结桌台重新计收固定/按人服务费，基数包含已暂结菜品）。
   Future<double> _calcServiceAmtForVipType(VipTypeEntity? vipType) async {
     final Map<String, dynamic>? tmpRaw =
         widget.tableJson?['tmp'] as Map<String, dynamic>?;
@@ -598,6 +601,7 @@ class _SettlePageState extends State<SettlePage> {
       tableTypeId: tableTypeId,
       detailList: widget.detailList,
       vipType: vipType,
+      withFornowFlag: !_isZanjie,
     );
     return fee ?? _serviceAmt;
   }
@@ -674,6 +678,11 @@ class _SettlePageState extends State<SettlePage> {
         _member = full;
         _memberVipType = vipType;
         _applyMemberBest(clearMemberMark: true);
+      });
+      final double serviceAmt = await _calcServiceAmtForVipType(vipType);
+      if (!mounted || (_member?.vipid ?? '') != vipid) return;
+      setState(() {
+        _applyServiceAmtChange(serviceAmt);
         _recalcTotals();
         _applyRounding();
       });
@@ -826,16 +835,19 @@ class _SettlePageState extends State<SettlePage> {
     if (!mounted) return;
     final VipTypeEntity? vipType = await _queryMemberVipType(member.typeid);
     if (!mounted) return;
-    final double serviceAmt = await _calcServiceAmtForVipType(vipType);
-    if (!mounted) return;
     setState(() {
       _member = member;
       _memberVipType = vipType;
       _selectedCoupon = null;
-      _applyServiceAmtChange(serviceAmt);
       // 切换会员后按基准价重算会员价（R21：会员价与活动价取最优）
       _restoreBaseDetails();
       _applyMemberBest(clearMemberMark: true);
+    });
+    // 明细 rramt 重算后再算服务费基数，确保百分比服务费按最新会员价计算
+    final double serviceAmt = await _calcServiceAmtForVipType(vipType);
+    if (!mounted) return;
+    setState(() {
+      _applyServiceAmtChange(serviceAmt);
       _recalcTotals();
       _applyRounding();
     });
@@ -846,16 +858,18 @@ class _SettlePageState extends State<SettlePage> {
   Future<void> _logoutMember() async {
     await _syncMemberToServer(member: null);
     if (!mounted) return;
-    final double serviceAmt = await _calcServiceAmtForVipType(null);
-    if (!mounted) return;
     setState(() {
       _member = null;
       _memberVipType = null;
       _selectedCoupon = null;
-      _applyServiceAmtChange(serviceAmt);
       _restoreBaseDetails();
       // 退出会员后清除会员价标记，恢复原价/活动价（对齐 smdcapp 重新定价）
       _applyMemberBest(clearMemberMark: true);
+    });
+    final double serviceAmt = await _calcServiceAmtForVipType(null);
+    if (!mounted) return;
+    setState(() {
+      _applyServiceAmtChange(serviceAmt);
       _recalcTotals();
       _applyRounding();
     });

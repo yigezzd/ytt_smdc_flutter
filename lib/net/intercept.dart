@@ -12,6 +12,7 @@ import 'package:sprintf/sprintf.dart';
 
 import 'dio_utils.dart';
 import 'error_handle.dart';
+import 'http_helper.dart';
 
 class AuthInterceptor extends Interceptor {
   @override
@@ -215,5 +216,45 @@ class AdapterInterceptor extends Interceptor{
     }
     response.data = result;
     return response;
+  }
+}
+
+/// 全局监听接口返回的 retcode：为 -2 时弹提示并在倒计时后自动跳登录页
+class RetcodeInterceptor extends Interceptor {
+  void _checkData(dynamic data, String url) {
+    try {
+      Map<String, dynamic>? map;
+      if (data is Map<String, dynamic>) {
+        map = data;
+      } else if (data is Map) {
+        map = data.map((key, value) => MapEntry(key.toString(), value));
+      } else if (data is String && data.contains('"retcode"')) {
+        final String trimmed = data.trim();
+        if (trimmed.startsWith('{')) {
+          final dynamic decoded = json.decode(trimmed);
+          if (decoded is Map<String, dynamic>) {
+            map = decoded;
+          }
+        }
+      }
+      if (map != null) {
+        handleLoginChangedRetcode(map, url: url);
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void onResponse(Response<dynamic> response, ResponseInterceptorHandler handler) {
+    _checkData(response.data, response.requestOptions.path);
+    super.onResponse(response, handler);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) {
+    final dynamic data = err.response?.data;
+    if (data != null) {
+      _checkData(data, err.requestOptions.path);
+    }
+    super.onError(err, handler);
   }
 }

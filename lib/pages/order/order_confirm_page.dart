@@ -112,6 +112,12 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   /// 已下单明细的最大 seq（对齐 smdcapp：每次下单新加的菜 seq 在原基础上+1）
   int _orderedMaxSeq = 0;
 
+  /// 已下单明细是否已成功加载过（接口失败/结构异常/未完成时为 false）
+  bool _orderedLoaded = false;
+
+  /// 已下单加载任务（下单前必须等待完成，避免 _orderedMaxSeq 仍是初始 0 就提交）
+  Future<void>? _loadOrderedFuture;
+
   /// 已下单明细接口原始行（下单前促销校验接口的 details 入参，对齐 smdcapp
   /// post() 传完整 detailList：待下单 + 已下单）
   List<Map<String, dynamic>> _orderedRawRows = <Map<String, dynamic>>[];
@@ -180,7 +186,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     _revalidatePromotions();
     // 对齐 smdcapp PlacedOrderFragment2.initData：加载已下单菜品（快餐模式无已下单数据，跳过）
     if (!widget.fastMode) {
-      _loadOrderedItems();
+      _loadOrderedFuture = _loadOrderedItems();
     }
   }
 
@@ -264,7 +270,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   /// 云服务模式：POST /YttSvr/app/sale/getSaleTmpDetail，参数 saleid
   Future<void> _loadOrderedItems() async {
     // 对齐 smdcapp: 已下单列表按 id!=0 过滤（CartGoodsModel.orderedDishes: allDishesList.filter { it.id != 0 }）
-    setState(() => _loadingOrdered = true);
+    if (mounted) setState(() => _loadingOrdered = true);
     try {
       final bool useMaster = ConnectionManager.pcAlive;
       Map<String, dynamic> resp;
@@ -291,6 +297,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         if (saleid.isEmpty) {
           // 无 saleid（新开台未下过单），无需加载
           FileLogWriter.instance.writeToFile('已下单加载跳过: saleid为空（新开台未下过单）', tag: '已下单加载');
+          _orderedMaxSeq = 0;
+          _orderedLoaded = true;
           if (mounted) setState(() => _loadingOrdered = false);
           return;
         }
@@ -436,6 +444,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
 
           setState(() {
             _orderedMaxSeq = maxSeq;
+            _orderedLoaded = true;
             _orderedItems.clear();
             _orderedItems.addAll(ordered);
           });
@@ -448,6 +457,11 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
               '已下单加载: ${useMaster ? '主设备' : '云服务'} '
               'data.detailList为空 rawKeys=${data.keys.join(',')}',
               tag: '已下单加载');
+          setState(() {
+            _orderedMaxSeq = 0;
+            _orderedLoaded = true;
+            _orderedItems.clear();
+          });
         }
       } else {
         FileLogWriter.instance
@@ -458,6 +472,92 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       FileLogWriter.instance.writeToFile('已下单加载失败: $e', tag: '已下单加载');
     } finally {
       if (mounted) setState(() => _loadingOrdered = false);
+    }
+  }
+
+  /// 解析本次下单可用的「已下单最大 seq」基准：
+  /// 1. 先等待页面初始 _loadOrderedItems 完成，杜绝 _orderedMaxSeq 仍是初始 0 就提交；
+  /// 2. 再实时拉一次服务端/主设备已下单明细计算 max(seq)，覆盖「本页停留期间他端已加菜」场景；
+  /// 3. 实时拉取失败时，仅当已有过一次成功加载才回退使用缓存 _orderedMaxSeq，否则返回 null 拦截下单。
+  Future<int?> _resolveOrderBaseSeq() async {
+    final Future<void>? pendingLoad = _loadOrderedFuture;
+    if (pendingLoad != null) {
+      try {
+        await pendingLoad;
+      } catch (_) {}
+    }
+    if (!mounted) return null;
+
+    final int? freshMax = await _fetchFreshOrderedMaxSeq();
+    if (!mounted) return null;
+    if (freshMax != null) {
+      final int base = freshMax > _orderedMaxSeq ? freshMax : _orderedMaxSeq;
+      if (base != _orderedMaxSeq) {
+        FileLogWriter.instance.writeToFile(
+            '下单前校正已下单最大seq: 页面缓存=$_orderedMaxSeq, 实时=$freshMax',
+            tag: '已下单加载');
+      }
+      _orderedMaxSeq = base;
+      _orderedLoaded = true;
+      return base;
+    }
+
+    if (_orderedLoaded) {
+      FileLogWriter.instance.writeToFile(
+          '下单前实时获取已下单seq失败，回退使用已成功加载的缓存maxSeq=$_orderedMaxSeq',
+          tag: '已下单加载');
+      return _orderedMaxSeq;
+    }
+
+    FileLogWriter.instance.writeToFile(
+        '下单前获取已下单seq失败且无可用缓存，拦截下单: saleid=$_lockSaleid',
+        tag: '已下单加载');
+    return null;
+  }
+
+  /// 实时查询当前已下单明细的最大 seq（空列表/无 saleid 返回 0，请求失败或结构异常返回 null）
+  Future<int?> _fetchFreshOrderedMaxSeq() async {
+    try {
+      final bool useMaster = ConnectionManager.pcAlive;
+      Map<String, dynamic> resp;
+      if (useMaster) {
+        final Map<String, dynamic> tmp =
+            (widget.tableJson?['tmp'] as Map<String, dynamic>?) ?? <String, dynamic>{};
+        resp = await requestForm(
+          HttpApi.pcGetTableDetailList,
+          <String, dynamic>{
+            'tablemaster': jsonEncode(<String, dynamic>{'tmp': tmp}),
+          },
+          masterDevice: true,
+          showError: false,
+        ).timeout(const Duration(seconds: 8));
+      } else {
+        final Map<String, dynamic>? tmp = widget.tableJson?['tmp'] as Map<String, dynamic>?;
+        String saleid = tmp?['saleid']?.toString() ?? '';
+        if (saleid.isEmpty) saleid = widget.saleid;
+        if (saleid.isEmpty) return 0;
+        resp = await requestForm(
+          HttpApi.getSaleTmpDetail,
+          <String, dynamic>{'saleid': saleid},
+          showError: false,
+        ).timeout(const Duration(seconds: 8));
+      }
+
+      final dynamic data = resp['Data'] ?? resp['data'];
+      if (data is! Map<String, dynamic>) return null;
+      final dynamic rawList = data['detailList'];
+      if (rawList == null) return 0;
+      if (rawList is! List) return null;
+      int maxSeq = 0;
+      for (final dynamic raw in rawList) {
+        if (raw is! Map) continue;
+        final int seq = _toInt(raw['seq']);
+        if (seq > maxSeq) maxSeq = seq;
+      }
+      return maxSeq;
+    } catch (e) {
+      FileLogWriter.instance.writeToFile('下单前实时查询已下单明细失败: $e', tag: '已下单加载');
+      return null;
     }
   }
 
@@ -665,6 +765,14 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       setState(() => _isLoading = true);
       // R17：按下单金额/桌台类型重算低消差，避免上传 lowamt=0 覆盖后台配置
       await _calcLocalLowAmt();
+      // 等待已下单加载完成并取准 max(seq) 基准，避免二次下单 seq 退回 1 触发旧菜重打
+      final int? baseSeq = await _resolveOrderBaseSeq();
+      if (!mounted) return;
+      if (baseSeq == null) {
+        Toast.show('获取已下菜品信息失败，请稍后重试');
+        return;
+      }
+      final int submitSeq = baseSeq + 1;
       // 下单前促销校验（对齐 smdcapp post() → getSalesPromotionList(promoflag=2) → showGivePop）：
       // 有剩余可赠额度时弹赠品选择弹窗，取消则中止下单
       if (!await _checkGiftPromotion()) return;
@@ -717,7 +825,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       final Map<String, dynamic> resp;
       if (masterDevice) {
         // 对齐 smdcapp PC模式: map["tablemaster"] = Gson().toJson(pcMasterBean)
-        final String pcJson = _buildPlaceOrderPCJson(printType);
+        final String pcJson = _buildPlaceOrderPCJson(printType, seq: submitSeq);
         resp = await OrderRepository.placeOrder(
           master: '',
           detail: '',
@@ -727,7 +835,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       } else {
         // 云服务模式: master/detail/printtype/printalltype
         final String masterJson = _buildMasterJson();
-        final String detailJson = _buildDetailJson();
+        final String detailJson = _buildDetailJson(seq: submitSeq);
         resp = await OrderRepository.placeOrder(
           master: masterJson,
           detail: detailJson,
@@ -1485,7 +1593,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     return base.isEmpty ? bag : '$base、$bag';
   }
 
-  List<Map<String, dynamic>> _buildDetailList() {
+  List<Map<String, dynamic>> _buildDetailList({int? seq}) {
     String sid = '';
     String spid = '';
     try {
@@ -1525,7 +1633,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
 
     // 对齐 smdcapp CartGoodsModel：本批待下单明细共用同一 seq（= 已下单最大 seq + 1），
     // 打印服务按 info.seq == bean.seq 过滤，同批菜品 seq 相同才能整批出票
-    final int newSeq = _orderedMaxSeq + 1;
+    final int newSeq = seq ?? (_orderedMaxSeq + 1);
 
     for (final CartItem item in _pendingItems) {
       final String onlyid = _genOnlyId();
@@ -1684,7 +1792,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     return details;
   }
 
-  String _buildDetailJson() => jsonEncode(_buildDetailList());
+  String _buildDetailJson({int? seq}) => jsonEncode(_buildDetailList(seq: seq));
 
   /// 构建套餐明细子行（对齐 smdcapp ShoppingCartUtil.getSetMealInfo +
   /// OrderModel productToDetailBean 套餐分支）
@@ -1863,8 +1971,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   ///   pcMasterBean.tableMaster = masterBean,
   ///   pcMasterBean.detailList = detailList,
   ///   orderModel.postTableInfo(Gson().toJson(pcMasterBean), "") ）
-  String _buildPlaceOrderPCJson(String printType) =>
-      jsonEncode(_buildPCMasterMap(printType: printType, forSave: false));
+  String _buildPlaceOrderPCJson(String printType, {int? seq}) =>
+      jsonEncode(_buildPCMasterMap(printType: printType, forSave: false, seq: seq));
 
   /// 构建 PCMasterBean Map（对齐 smdcapp OrderModel.getMasterBeanPC + getDownOrderBean）
   ///
@@ -1874,6 +1982,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   Map<String, dynamic> _buildPCMasterMap({
     String printType = '-1',
     bool forSave = false,
+    int? seq,
   }) {
     String sid = '';
     String spid = '';
@@ -2084,6 +2193,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         // 对齐 smdcapp OrderConfirmationActivity2.saveProduct：
         // 保存菜品时过滤必点菜（必点菜由点菜页进入时重新计算，避免恢复后重复）
         excludeMust: forSave,
+        seq: seq,
       ),
       'isUnionFlag': false,
     };
@@ -2100,6 +2210,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     required String userId,
     required String userName,
     bool excludeMust = false,
+    int? seq,
   }) {
     final Map<String, dynamic>? tmp = widget.tableJson?['tmp'] as Map<String, dynamic>?;
     final String saleid = tmp?['saleid']?.toString() ?? widget.saleid;
@@ -2108,7 +2219,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
 
     final List<Map<String, dynamic>> detailList = <Map<String, dynamic>>[];
     // 对齐 smdcapp CartGoodsModel：本批待下单明细共用同一 seq（= 已下单最大 seq + 1）
-    final int newSeq = _orderedMaxSeq + 1;
+    final int newSeq = seq ?? (_orderedMaxSeq + 1);
     for (final CartItem item in _pendingItems) {
       if (excludeMust && item.mustflag == 1) continue;
       final String onlyid = _genOnlyId();

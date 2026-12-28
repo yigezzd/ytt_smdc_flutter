@@ -87,6 +87,9 @@ class MyApp extends StatelessWidget {
 
     /// 适配数据(根据自己的数据结构，可自行选择添加)
     interceptors.add(AdapterInterceptor());
+
+    /// 接口 retcode == -2 全局提示并自动跳转登录页
+    interceptors.add(RetcodeInterceptor());
     configDio(
       baseUrl: 'https://api.github.com/',
       interceptors: interceptors,

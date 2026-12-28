@@ -514,6 +514,12 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       servicediscount: _servicediscount,
     );
     if (localFee == null) return;
+    // 已预结(3)桌台非最终结算时本地固定/按人服务费算为 0，不得用本地 0 覆盖服务端已确认的服务费
+    // （最终结算由结账页按 withFornowFlag=true 重新计收）
+    final int tablestatus = _toInt(tmpRaw?['tablestatus']);
+    if (tablestatus == 3 && localFee == 0 && _serviceAmt != 0) {
+      return;
+    }
     if (!forceRecalc && fromMaster) {
       if (_serviceAmt == 0 && localFee != 0) _serviceAmt = localFee;
       return;

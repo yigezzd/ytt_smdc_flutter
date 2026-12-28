@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -197,16 +198,21 @@ Future<Map<String, dynamic>> request(
 
     if (jsonMap.containsKey('retcode')) {
       final dynamic retcode = jsonMap['retcode'];
+      final int? retcodeValue = int.tryParse(retcode?.toString() ?? '');
       final String retmsg = jsonMap['retmsg']?.toString() ?? '请求失败';
       if (retcode == 0) {
         _logApi(fullUrl, params, 'retcode=0', success: true, elapsedMs: elapsed, response: content);
         return jsonMap;
       }
-      if (retcode == -2 || retcode == -3) {
+      if (retcodeValue == -2 || retcodeValue == -3) {
         // 登录信息失效：清除缓存并跳转登录页
         _logApi(fullUrl, params, 'retcode=$retcode retmsg=$retmsg',
             elapsedMs: elapsed, response: content);
-        _handleLoginExpired(retmsg);
+        if (retcodeValue == -2) {
+          handleLoginChangedRetcode(jsonMap, url: fullUrl);
+        } else {
+          _handleLoginExpired(retmsg);
+        }
         throw _ApiException(jsonMap);
       }
       if (showError && retmsg.isNotEmpty) {
@@ -235,6 +241,7 @@ Future<Map<String, dynamic>> request(
     // 网络异常 / DioException —— 始终提取真实错误信息，不论 showError
     String errorMsg = '网络请求异常';
     String respText = '';
+    bool suppressErrorToast = false;
     if (e is DioException) {
       if (e.response?.data != null) {
         try {
@@ -243,10 +250,14 @@ Future<Map<String, dynamic>> request(
           final Map<String, dynamic> errMap = respData is String
               ? json.decode(respData) as Map<String, dynamic>
               : (respData as Map<String, dynamic>);
-          final dynamic retcode = errMap['retcode'];
+          final int? retcodeValue = int.tryParse(errMap['retcode']?.toString() ?? '');
           final String? retmsg = errMap['retmsg']?.toString();
-          if (retcode == -2 || retcode == -3) {
+          if (retcodeValue == -2) {
+            handleLoginChangedRetcode(errMap, url: fullUrl);
+            suppressErrorToast = true;
+          } else if (retcodeValue == -3) {
             _handleLoginExpired(retmsg ?? '登录信息失效，请重新登录');
+            suppressErrorToast = true;
           }
           if (retmsg != null && retmsg.isNotEmpty) {
             errorMsg = retmsg;
@@ -257,7 +268,7 @@ Future<Map<String, dynamic>> request(
         errorMsg = _friendlyNetworkError(e);
       }
     }
-    if (showError) Toast.show(errorMsg);
+    if (showError && !suppressErrorToast) Toast.show(errorMsg);
     _logApi(fullUrl, params, '异常: $errorMsg',
         elapsedMs: stopwatch.elapsedMilliseconds, response: respText);
     throw _ApiException(<String, dynamic>{'retcode': -1, 'retmsg': errorMsg});
@@ -311,6 +322,135 @@ void _handleLoginExpired(String retmsg) {
       _isRedirectingToLogin = false;
     });
   });
+}
+
+/// 检查接口返回的 retcode 是否为 -2（后台要求终端重新登录，工单 91544）。
+///
+/// 命中后弹出「登录信息已变更，请重新登录！」倒计时弹窗，3 秒后（或点击确定立即）跳登录页。
+/// 返回 true 表示已进入重登录流程（含并发请求已触发的场景），调用方不应再 Toast retmsg。
+bool handleLoginChangedRetcode(Map<String, dynamic> jsonMap, {String url = ''}) {
+  if (!jsonMap.containsKey('retcode')) return false;
+  final int? retcode = int.tryParse(jsonMap['retcode']?.toString() ?? '');
+  if (retcode != -2) return false;
+  // 登录接口本身不走强制下线弹窗；已无本地会话 token 时说明已在登录页或正在退出
+  if (url.contains(HttpApi.yttLogin)) return false;
+  final String token = SpUtil.getString(Constant.token) ?? '';
+  if (token.isEmpty) return false;
+
+  _handleLoginInfoChanged();
+  return true;
+}
+
+void _handleLoginInfoChanged() {
+  if (_isRedirectingToLogin) return;
+  _isRedirectingToLogin = true;
+  Toast.cancelToast();
+
+  final navigatorState = MyApp.navigatorKey.currentState;
+  if (navigatorState == null) {
+    _finishLoginInfoChanged();
+    return;
+  }
+
+  showDialog<void>(
+    context: navigatorState.context,
+    barrierDismissible: false,
+    builder: (_) => _LoginChangedDialog(onFinish: _finishLoginInfoChanged),
+  );
+}
+
+void _finishLoginInfoChanged() {
+  _clearCachePreservingRemember();
+  // pushAndRemoveUntil 清空全部路由（含当前弹窗路由）后进入登录页
+  _navigateToLogin();
+  Future.delayed(const Duration(seconds: 3), () {
+    _isRedirectingToLogin = false;
+  });
+}
+
+class _LoginChangedDialog extends StatefulWidget {
+  const _LoginChangedDialog({required this.onFinish});
+
+  final VoidCallback onFinish;
+
+  @override
+  State<_LoginChangedDialog> createState() => _LoginChangedDialogState();
+}
+
+class _LoginChangedDialogState extends State<_LoginChangedDialog> {
+  int _secondsLeft = 3;
+  Timer? _timer;
+  bool _finished = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_secondsLeft <= 1) {
+        _finish();
+      } else {
+        setState(() {
+          _secondsLeft--;
+        });
+      }
+    });
+  }
+
+  void _finish() {
+    if (_finished) return;
+    _finished = true;
+    _timer?.cancel();
+    widget.onFinish();
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bool isDark = Theme.of(context).brightness == Brightness.dark;
+    return PopScope(
+      canPop: false,
+      child: Center(
+        child: DialogCard(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '提示',
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w600,
+                  color: isDark ? Colors.white : const Color(0xFF1D2129),
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '登录信息已变更，请重新登录！',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14,
+                  height: 1.6,
+                  color: isDark ? const Color(0xFFB0B0B0) : const Color(0xFF4E5969),
+                ),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                child: DialogActionButton(
+                  text: '确定(${_secondsLeft}s)',
+                  onTap: _finish,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 清除会话缓存，保留记住密码与本机参数设置
@@ -584,13 +724,16 @@ Future<Map<String, dynamic>> requestForm(
 
     if (jsonMap.containsKey('retcode')) {
       final dynamic retcode = jsonMap['retcode'];
+      final int? retcodeValue = int.tryParse(retcode?.toString() ?? '');
       final String retmsg = jsonMap['retmsg']?.toString() ?? '请求失败';
       if (retcode == 0) {
         _logApi(fullUrl, signedData, 'retcode=0',
             success: true, elapsedMs: elapsed, response: content);
         return jsonMap;
       }
-      if (retcode == -2 || retcode == -3) {
+      if (retcodeValue == -2) {
+        handleLoginChangedRetcode(jsonMap, url: fullUrl);
+      } else if (retcodeValue == -3) {
         _handleLoginExpired(retmsg);
       } else if (showError && retmsg.isNotEmpty) {
         Toast.show(retmsg);
@@ -616,6 +759,7 @@ Future<Map<String, dynamic>> requestForm(
   } catch (e) {
     String errorMsg = '网络请求异常';
     String respText = '';
+    bool suppressErrorToast = false;
     if (e is DioException) {
       // 主设备请求发生网络层失败（无响应体：连接拒绝/超时等，对齐 smdcapp
       // GlobalEventListener.callFailed → 广播 NetModeEvent），标记主设备丢失
@@ -629,10 +773,14 @@ Future<Map<String, dynamic>> requestForm(
           final Map<String, dynamic> errMap = respData is String
               ? json.decode(respData) as Map<String, dynamic>
               : (respData as Map<String, dynamic>);
-          final dynamic retcode = errMap['retcode'];
+          final int? retcodeValue = int.tryParse(errMap['retcode']?.toString() ?? '');
           final String? retmsg = errMap['retmsg']?.toString();
-          if (retcode == -2 || retcode == -3) {
+          if (retcodeValue == -2) {
+            handleLoginChangedRetcode(errMap, url: fullUrl);
+            suppressErrorToast = true;
+          } else if (retcodeValue == -3) {
             _handleLoginExpired(retmsg ?? '登录信息失效，请重新登录');
+            suppressErrorToast = true;
           }
           if (retmsg != null && retmsg.isNotEmpty) {
             errorMsg = retmsg;
@@ -642,7 +790,7 @@ Future<Map<String, dynamic>> requestForm(
         errorMsg = _friendlyNetworkError(e);
       }
     }
-    if (showError) {
+    if (showError && !suppressErrorToast) {
       Toast.show(errorMsg);
     }
     _logApi(fullUrl, signedData, '异常: $errorMsg',
