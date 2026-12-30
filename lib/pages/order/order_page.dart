@@ -18,6 +18,7 @@ import 'package:flutter_deer/net/connection_manager.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
 import 'package:flutter_deer/net/table_event_bus.dart';
+import 'package:flutter_deer/pages/order/must_check_utils.dart';
 import 'package:flutter_deer/pages/order/nth_discount_manager.dart';
 import 'package:flutter_deer/pages/order/order_models.dart';
 import 'package:flutter_deer/pages/order/order_repository.dart';
@@ -226,6 +227,7 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
   /// 已下单有效数量（productid → 份数，对齐 smdcapp OrderModel.checkMaxqty 的
   /// placedOrderBean 统计口径：同商品且非套餐子行、排除退菜，数量扣除退菜数 subqty）
   final Map<String, double> _placedQtyMap = <String, double>{};
+  final List<Map<String, dynamic>> _placedRawRows = <Map<String, dynamic>>[];
 
   /// 必点菜规则缓存（对齐 smdcapp mustBean，修改人数后 checkMust 复用）
   List<Map<String, dynamic>> _mustGroups = <Map<String, dynamic>>[];
@@ -284,7 +286,6 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       onExit: _onLockedByOtherExit,
     );
     _loadData();
-    unawaited(_loadPlacedQty());
   }
 
   @override
@@ -574,6 +575,7 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
   /// 初始化购物车服务端数据（对齐 smdcapp DishesHomeAct2 顺序：
   /// cartModel.initData 内 initMust 先加必点菜，随后 initGetSaveData 恢复已保存菜品）
   Future<void> _initCartFromServer() async {
+    await _loadPlacedQty();
     await _initMustDishes();
     await _restoreSavedCart();
     _applyPromotionsToCart();
@@ -665,10 +667,16 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
               _mustToDouble(raw['mustqty']) < 1 ? 1.0 : _mustToDouble(raw['mustqty']);
           final double requiredQty =
               perPerson ? baseQty * (personNum < 1 ? 1 : personNum) : baseQty;
-          // 扣除购物车已有数量（对齐 smdcapp ProductMustValidator：退菜不计入）
+          // 扣除购物车已有数量 + 已下单有效数量（对齐 smdcapp ProductMustValidator
+          // 统计 allDishesList 口径：已下单 id!=0 + 待下单 id==0，退菜不计入）
+          final String ruleSpecid = raw['specid']?.toString() ?? '';
           final double inCartQty = _cartItems
-              .where((CartItem c) => c.product.id == pid && !c.isRefunded)
-              .fold(0.0, (double s, CartItem c) => s + c.qtyValue);
+                  .where((CartItem c) =>
+                      c.product.id == pid &&
+                      (ruleSpecid.isEmpty || c.specid == ruleSpecid) &&
+                      !c.isRefunded)
+                  .fold(0.0, (double s, CartItem c) => s + c.qtyValue) +
+              MustCheckUtils.placedEffectiveQty(_placedRawRows, pid, ruleSpecid);
           final double gapQty = requiredQty - inCartQty;
           if (gapQty <= 0) continue;
           addItems.add(_mustProductToCartItem(raw, gapQty));
@@ -768,11 +776,12 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       tableJson: widget.tableJson,
       saleid: _currentSaleid,
     );
-    if (!mounted || rows.isEmpty) return;
+    if (!mounted) return;
     // 主设备模式：id==0 为未落单行（由 GetSaveProductList 恢复到购物车），不计入已下单；
     // 云端可能不回传 id（恒为 0），不能按 id 过滤
     final bool useMaster = ConnectionManager.pcAlive;
     final Map<String, double> placed = <String, double>{};
+    final List<Map<String, dynamic>> effectiveRows = <Map<String, dynamic>>[];
     for (final Map<String, dynamic> row in rows) {
       final String pid = row['productid']?.toString() ?? '';
       if (pid.isEmpty) continue;
@@ -783,11 +792,15 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       if (_mustToInt(row['presentflag']) == 2) continue;
       final double qty = _mustToDouble(row['qty']) - _mustToDouble(row['subqty']);
       placed[pid] = (placed[pid] ?? 0) + qty;
+      effectiveRows.add(row);
     }
     setState(() {
       _placedQtyMap
         ..clear()
         ..addAll(placed);
+      _placedRawRows
+        ..clear()
+        ..addAll(effectiveRows);
     });
   }
 
@@ -2193,6 +2206,10 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     // ProductMustValidator(isCheckOptional=true)：不满足时弹可选必点菜弹窗）
     final bool mustOk = await _ensureOptionalMustSelected();
     if (!mustOk || !mounted) return;
+    // 固定/可选必点菜下单校验（对齐 smdcapp DishesHomeAct2.toCheckActivity →
+    // MustHelper.check(mustBean, personNum, detailList, 1)：checkflag==1 时不足/超额弹窗，取消则拦截）
+    final bool mustCheckOk = await _checkMustBeforeOrder();
+    if (!mustCheckOk || !mounted) return;
     // 去下单库存校验（对齐 smdcapp DishesHomeAct2.toCheckActivity →
     // OrderProcessor.postDown(checkStock=true)：校验发生在跳转确认页之前）
     if (_checkingStock) return;
@@ -2285,6 +2302,36 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     final Map<String, dynamic>? tmp = widget.tableJson?['tmp'] as Map<String, dynamic>?;
     final int tmpPerson = _mustToInt(tmp?['personnum']);
     return tmpPerson > 0 ? tmpPerson : _persons;
+  }
+
+  /// smdcapp MustHelper.check 下单校验：checkflag==1 的方案组数量不足/超额时弹确认框，
+  /// 点「取消」拦截本次去下单，点「继续」放行。
+  Future<bool> _checkMustBeforeOrder() async {
+    List<Map<String, dynamic>> groups = _mustGroups;
+    if (groups.isEmpty) {
+      final String areaid = widget.tableJson?['areaid']?.toString() ?? '';
+      groups = await OrderRepository.fetchMustDishesFromLocal(areaid: areaid);
+      if (!mounted) return false;
+      if (groups.isNotEmpty) _mustGroups = groups;
+    }
+    if (groups.isEmpty) return true;
+    final String msg = MustCheckUtils.checkMustMessage(
+      groups: groups,
+      personNum: _currentPersonNum(),
+      rows: MustCheckUtils.buildCheckRows(
+        placedRows: _placedRawRows,
+        pendingItems: _cartItems,
+        masterMode: ConnectionManager.pcAlive,
+      ),
+    ) ?? '';
+    if (msg.isEmpty) return true;
+    return ConfirmDialog.show(
+      context,
+      content: msg,
+      cancelText: '取消',
+      confirmText: '继续',
+      barrierDismissible: false,
+    );
   }
 
   /// 可选必点菜是否已满足（对齐 smdcapp MustHelper.checkOptionalMandatory）

@@ -16,6 +16,7 @@ import 'package:flutter_deer/net/connection_manager.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
 import 'package:flutter_deer/net/table_event_bus.dart';
+import 'package:flutter_deer/pages/order/must_check_utils.dart';
 import 'package:flutter_deer/pages/order/nth_discount_manager.dart';
 import 'package:flutter_deer/pages/order/order_models.dart';
 import 'package:flutter_deer/pages/order/order_repository.dart';
@@ -111,6 +112,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
 
   /// 已下单明细的最大 seq（对齐 smdcapp：每次下单新加的菜 seq 在原基础上+1）
   int _orderedMaxSeq = 0;
+  List<Map<String, dynamic>> _mustGroups = <Map<String, dynamic>>[];
+  bool _mustGroupsLoaded = false;
 
   /// 已下单明细是否已成功加载过（接口失败/结构异常/未完成时为 false）
   bool _orderedLoaded = false;
@@ -485,7 +488,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
   /// 1. 先等待页面初始 _loadOrderedItems 完成，杜绝 _orderedMaxSeq 仍是初始 0 就提交；
   /// 2. 再实时拉一次服务端/主设备已下单明细计算 max(seq)，覆盖「本页停留期间他端已加菜」场景；
   /// 3. 实时拉取失败时，仅当已有过一次成功加载才回退使用缓存 _orderedMaxSeq，否则返回 null 拦截下单。
-  Future<int?> _resolveOrderBaseSeq() async {
+  Future<_OrderBaseInfo?> _resolveOrderBaseData() async {
     final Future<void>? pendingLoad = _loadOrderedFuture;
     if (pendingLoad != null) {
       try {
@@ -494,9 +497,14 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     }
     if (!mounted) return null;
 
-    final int? freshMax = await _fetchFreshOrderedMaxSeq();
+    final List<Map<String, dynamic>>? freshRows = await _fetchFreshOrderedRows();
     if (!mounted) return null;
-    if (freshMax != null) {
+    if (freshRows != null) {
+      int freshMax = 0;
+      for (final Map<String, dynamic> row in freshRows) {
+        final int seq = _toInt(row['seq']);
+        if (seq > freshMax) freshMax = seq;
+      }
       final int base = freshMax > _orderedMaxSeq ? freshMax : _orderedMaxSeq;
       if (base != _orderedMaxSeq) {
         FileLogWriter.instance.writeToFile(
@@ -505,14 +513,14 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       }
       _orderedMaxSeq = base;
       _orderedLoaded = true;
-      return base;
+      return _OrderBaseInfo(baseSeq: base, freshRows: freshRows);
     }
 
     if (_orderedLoaded) {
       FileLogWriter.instance.writeToFile(
           '下单前实时获取已下单seq失败，回退使用已成功加载的缓存maxSeq=$_orderedMaxSeq',
           tag: '已下单加载');
-      return _orderedMaxSeq;
+      return _OrderBaseInfo(baseSeq: _orderedMaxSeq, freshRows: null);
     }
 
     FileLogWriter.instance.writeToFile(
@@ -521,8 +529,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     return null;
   }
 
-  /// 实时查询当前已下单明细的最大 seq（空列表/无 saleid 返回 0，请求失败或结构异常返回 null）
-  Future<int?> _fetchFreshOrderedMaxSeq() async {
+  /// 实时查询当前已下单明细行（请求失败或结构异常返回 null；空列表/无 saleid 返回空列表）
+  Future<List<Map<String, dynamic>>?> _fetchFreshOrderedRows() async {
     try {
       final bool useMaster = ConnectionManager.pcAlive;
       Map<String, dynamic> resp;
@@ -539,7 +547,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
         ).timeout(const Duration(seconds: 8));
       } else {
         final String saleid = _lockSaleid;
-        if (saleid.isEmpty) return 0;
+        if (saleid.isEmpty) return <Map<String, dynamic>>[];
         resp = await requestForm(
           HttpApi.getSaleTmpDetail,
           <String, dynamic>{'saleid': saleid},
@@ -550,19 +558,74 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       final dynamic data = resp['Data'] ?? resp['data'];
       if (data is! Map<String, dynamic>) return null;
       final dynamic rawList = data['detailList'];
-      if (rawList == null) return 0;
+      if (rawList == null) return <Map<String, dynamic>>[];
       if (rawList is! List) return null;
-      int maxSeq = 0;
-      for (final dynamic raw in rawList) {
-        if (raw is! Map) continue;
-        final int seq = _toInt(raw['seq']);
-        if (seq > maxSeq) maxSeq = seq;
-      }
-      return maxSeq;
+      return rawList.whereType<Map<String, dynamic>>().toList();
     } catch (e) {
       FileLogWriter.instance.writeToFile('下单前实时查询已下单明细失败: $e', tag: '已下单加载');
       return null;
     }
+  }
+
+  int _currentPersonNum() {
+    final Map<String, dynamic>? tmp = widget.tableJson?['tmp'] as Map<String, dynamic>?;
+    final int tmpPerson = MustCheckUtils.toInt(tmp?['personnum']);
+    final int p = tmpPerson > 0 ? tmpPerson : widget.persons;
+    return p > 0 ? p : 1;
+  }
+
+  Future<List<Map<String, dynamic>>> _ensureMustGroups() async {
+    if (_mustGroupsLoaded) return _mustGroups;
+    final String areaid = widget.tableJson?['areaid']?.toString() ?? '';
+    final List<Map<String, dynamic>> groups =
+        await OrderRepository.fetchMustDishesFromLocal(areaid: areaid);
+    if (!mounted) return groups;
+    _mustGroups = groups;
+    _mustGroupsLoaded = true;
+    return _mustGroups;
+  }
+
+  /// 在用户确认「去重下单」后应用扣减计划，同步移除两页共用的待下单列表引用
+  void _applyMustDedupPlan(MustDedupPlan plan) {
+    for (final MustDedupAdjustment adj in plan.adjustments) {
+      final CartItem c = adj.item;
+      final double newQty = c.qtyValue - adj.reduceQty;
+      if (newQty <= 0.0001) {
+        _pendingItems.removeWhere((CartItem e) => identical(e, c));
+        widget.cartItems.removeWhere((CartItem e) => identical(e, c));
+      } else {
+        c.quantity = newQty.floor();
+        c.extraQty = newQty - c.quantity;
+      }
+    }
+  }
+
+  Future<bool> _checkMustBeforeOrder({
+    required List<Map<String, dynamic>> placedRows,
+    Set<String> skipExcessKeys = const <String>{},
+  }) async {
+    if (widget.fastMode) return true;
+    final List<Map<String, dynamic>> groups = await _ensureMustGroups();
+    if (!mounted) return false;
+    if (groups.isEmpty) return true;
+    final String msg = MustCheckUtils.checkMustMessage(
+      groups: groups,
+      personNum: _currentPersonNum(),
+      rows: MustCheckUtils.buildCheckRows(
+        placedRows: placedRows,
+        pendingItems: _pendingItems,
+        masterMode: ConnectionManager.pcAlive,
+      ),
+      skipExcessKeys: skipExcessKeys,
+    ) ?? '';
+    if (msg.isEmpty) return true;
+    return ConfirmDialog.show(
+      context,
+      content: msg,
+      cancelText: '取消',
+      confirmText: '继续',
+      barrierDismissible: false,
+    );
   }
 
   /// 将接口明细 JSON 转为 CartItem（对齐 smdcapp PlacedOrderFragment2 展示字段）
@@ -770,12 +833,60 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       // R17：按下单金额/桌台类型重算低消差，避免上传 lowamt=0 覆盖后台配置
       await _calcLocalLowAmt();
       // 等待已下单加载完成并取准 max(seq) 基准，避免二次下单 seq 退回 1 触发旧菜重打
-      final int? baseSeq = await _resolveOrderBaseSeq();
+      final _OrderBaseInfo? baseInfo = await _resolveOrderBaseData();
       if (!mounted) return;
-      if (baseSeq == null) {
+      if (baseInfo == null) {
         Toast.show('获取已下菜品信息失败，请稍后重试');
         return;
       }
+      final int baseSeq = baseInfo.baseSeq;
+
+      // 跨终端必点菜实时对冲：本页停留期间他端已下够的固定必点菜，由操作员选择去重或照常下单
+      final Set<String> confirmedExcessKeys = <String>{};
+      final List<Map<String, dynamic>>? freshRows = baseInfo.freshRows;
+      if (freshRows != null && !widget.fastMode) {
+        final List<Map<String, dynamic>> mustGroups = await _ensureMustGroups();
+        if (!mounted) return;
+        final MustDedupPlan dedupPlan = MustCheckUtils.buildMustDedupPlan(
+          pendingItems: _pendingItems,
+          placedRows: freshRows,
+          groups: mustGroups,
+          personNum: _currentPersonNum(),
+          masterMode: ConnectionManager.pcAlive,
+        );
+        if (dedupPlan.hasDuplicates) {
+          final bool dedup = await ConfirmDialog.show(
+            context,
+            title: '必点菜重复提示',
+            content: '另一台设备已下单相同必点菜（${dedupPlan.summaryText}），'
+                '继续下单会导致必点菜重复。\n是否去除重复必点菜后下单？',
+            cancelText: '照常下单',
+            confirmText: '去重下单',
+            barrierDismissible: false,
+          );
+          if (!mounted) return;
+          if (dedup) {
+            setState(() => _applyMustDedupPlan(dedupPlan));
+            if (_pendingItems.isEmpty) {
+              Toast.show('必点菜均已下单，没有可下单的商品');
+              return;
+            }
+          } else {
+            confirmedExcessKeys.addAll(dedupPlan.conflictKeys);
+          }
+        }
+      }
+
+      // 对齐 smdcapp OrderConfirmationActivity2.tvDown → MustHelper.check：
+      // checkflag==1 的方案组不足/超额时弹窗，取消拦截，继续放行
+      if (!await _checkMustBeforeOrder(
+        placedRows: freshRows ?? _orderedRawRows,
+        skipExcessKeys: confirmedExcessKeys,
+      )) {
+        return;
+      }
+      if (!mounted) return;
+
       final int submitSeq = baseSeq + 1;
       // 下单前促销校验（对齐 smdcapp post() → getSalesPromotionList(promoflag=2) → showGivePop）：
       // 有剩余可赠额度时弹赠品选择弹窗，取消则中止下单
@@ -4120,4 +4231,13 @@ class _OperationItem extends StatelessWidget {
       ),
     );
   }
+}
+
+class _OrderBaseInfo {
+  const _OrderBaseInfo({required this.baseSeq, required this.freshRows});
+
+  final int baseSeq;
+
+  /// 实时拉到的已下单明细；实时查询失败回退缓存时为 null
+  final List<Map<String, dynamic>>? freshRows;
 }
