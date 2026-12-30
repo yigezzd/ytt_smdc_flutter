@@ -87,6 +87,7 @@ class TableDownloadManager {
     DbTableName.tProductEat: '一菜多吃',
     DbTableName.tEatGroup: '一菜多吃',
     DbTableName.tEatInfo: '一菜多吃',
+    DbTableName.tUserSalesperson: '营业员信息',
   };
 
   /// 系统相关表：后台不校验更新时间和 pagesize，一次性全量返回，只有 1 页
@@ -314,8 +315,10 @@ class TableDownloadManager {
 
         // 是否是第一页
         final bool isFirstPage = currentPage == 1;
-        // 只有【全量下载】且是【第一页】才清空本地数据（对齐 smdcapp needClear）
-        final bool needClear = isFull && isFirstPage;
+        // 【全量下载】或【首次无历史更新时间的新注册表】在第一页先清空本地数据
+        // （新表首次走增量流程时 updatetime 为空，后台返回全量 status=1 数据，需覆盖写入）
+        final bool needClear =
+            isFirstPage && (isFull || lastTableTime.isEmpty);
         try {
           await _saveToDb(tableName, rows, needClear);
         } catch (e) {

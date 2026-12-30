@@ -165,6 +165,8 @@ class TableDetail {
     this.preprintflag = 0,
     this.serverid = '',
     this.servername = '',
+    this.marketingid = '',
+    this.marketingname = '',
     this.remark = '',
     this.additionid = '',
     this.containweight = 0,
@@ -189,6 +191,8 @@ class TableDetail {
       preprintflag: _toInt(json['preprintflag']),
       serverid: json['serverid']?.toString() ?? '',
       servername: json['servername']?.toString() ?? '',
+      marketingid: json['marketingid']?.toString() ?? '',
+      marketingname: json['marketingname']?.toString() ?? '',
       remark: json['remark']?.toString() ?? '',
       additionid: json['additionid']?.toString() ?? '',
       containweight: _toInt(json['containweight']),
@@ -236,6 +240,10 @@ class TableDetail {
 
   final String serverid;
   final String servername;
+
+  /// 营业员id / 名称（对齐 smdcapp TableDetailBean.marketingid/marketingname）
+  final String marketingid;
+  final String marketingname;
   final String remark;
 
   /// 开台附加费id（对齐 smdcapp TableDetailBean.additionid）
@@ -276,6 +284,8 @@ class TableDetail {
         'preprintflag': preprintflag,
         'serverid': serverid,
         'servername': servername,
+        'marketingid': marketingid,
+        'marketingname': marketingname,
         'remark': remark,
         'additionid': additionid,
         'containweight': containweight,

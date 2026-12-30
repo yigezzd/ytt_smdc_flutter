@@ -539,6 +539,8 @@ class _TableOperationDialogState extends State<TableOperationDialog> {
           'unitableid': widget.table.tmp?.unitableid ?? '',
           'serverid': widget.table.tmp?.serverid ?? '',
           'servername': widget.table.tmp?.servername ?? '',
+          'marketingid': widget.table.tmp?.marketingid ?? '',
+          'marketingname': widget.table.tmp?.marketingname ?? '',
           'tablename': newTableName,
           'printtype': '18',
         });

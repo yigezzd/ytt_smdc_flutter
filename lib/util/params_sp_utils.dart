@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_deer/res/constant.dart';
 import 'package:sp_util/sp_util.dart';
 
 /// 系统参数工具类 —— 对齐 smdcapp ParamsSpUtils / SpUtils.saveParamsData
@@ -84,6 +85,11 @@ class ParamsSpUtils {
 
   /// 开台费标志（对齐 smdcapp SpUtils.getOpenTableAmtFlag）
   static String getOpenTableAmtFlag() => getParam('OpenTableAmtFlag', defValue: '0');
+
+  /// 开台是否显示营业员（对齐 smdcapp SpUtils.isShowMarketing：
+  /// MMKV setting_open_table_marketing，仅本机生效，默认关闭）
+  static bool isShowMarketing() =>
+      SpUtil.getBool(Constant.settingOpenTableMarketing, defValue: false) ?? false;
 
   /// 是否显示已退完菜（对齐 smdcapp SpUtils.isShowReturnProduct）
   static bool isShowReturnProduct() => getParam('ShowReturnProduct', defValue: '1') == '1';

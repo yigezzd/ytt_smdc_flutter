@@ -43,6 +43,8 @@ class TableDataUtils {
         'cashname': '',
         'serverid': '',
         'servername': '',
+        'marketingid': '',
+        'marketingname': '',
         'machno': '',
         'takeouttype': 0,
         'localbillno': '',
@@ -261,7 +263,7 @@ class TableDataUtils {
     'unitableid', 'unitableno', 'unitablename', 'machno', 'tablename', 'hangflag',
     'lockflag', 'withdrawmemo', 'dscamt', 'addamt', 'payment', 'printkdflag',
     'printcpdflag', 'sendprintflag', 'confirmqty', 'createtime', 'updatetime',
-    'appVersionName',
+    'appVersionName', 'marketingid', 'marketingname',
   };
 
   /// smdcapp TableInfoBean 定义的 masterTmpDto 外层字段白名单。

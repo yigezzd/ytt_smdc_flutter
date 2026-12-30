@@ -152,6 +152,7 @@ class _SettlePageState extends State<SettlePage> {
   late double _disAmt;
   late double _payAmt;
   late double _serviceAmt;
+  int _serviceFeeSeq = 0; // 服务费异步计算序号，防止切换/退出会员或切换暂结时旧结果覆盖新结果
   late double _lowAmt;
 
   /// 已应用的促销活动ID（R20/R22：同一时间只允许一个场景促销）
@@ -679,8 +680,9 @@ class _SettlePageState extends State<SettlePage> {
         _memberVipType = vipType;
         _applyMemberBest(clearMemberMark: true);
       });
+      final int feeSeq = ++_serviceFeeSeq;
       final double serviceAmt = await _calcServiceAmtForVipType(vipType);
-      if (!mounted || (_member?.vipid ?? '') != vipid) return;
+      if (!mounted || feeSeq != _serviceFeeSeq || (_member?.vipid ?? '') != vipid) return;
       setState(() {
         _applyServiceAmtChange(serviceAmt);
         _recalcTotals();
@@ -844,8 +846,10 @@ class _SettlePageState extends State<SettlePage> {
       _applyMemberBest(clearMemberMark: true);
     });
     // 明细 rramt 重算后再算服务费基数，确保百分比服务费按最新会员价计算
+    final int feeSeq = ++_serviceFeeSeq;
+    final String expectedVipid = member.vipid;
     final double serviceAmt = await _calcServiceAmtForVipType(vipType);
-    if (!mounted) return;
+    if (!mounted || feeSeq != _serviceFeeSeq || (_member?.vipid ?? '') != expectedVipid) return;
     setState(() {
       _applyServiceAmtChange(serviceAmt);
       _recalcTotals();
@@ -866,8 +870,9 @@ class _SettlePageState extends State<SettlePage> {
       // 退出会员后清除会员价标记，恢复原价/活动价（对齐 smdcapp 重新定价）
       _applyMemberBest(clearMemberMark: true);
     });
+    final int feeSeq = ++_serviceFeeSeq;
     final double serviceAmt = await _calcServiceAmtForVipType(null);
-    if (!mounted) return;
+    if (!mounted || feeSeq != _serviceFeeSeq || (_member?.vipid ?? '').isNotEmpty) return;
     setState(() {
       _applyServiceAmtChange(serviceAmt);
       _recalcTotals();
@@ -2229,6 +2234,13 @@ class _SettlePageState extends State<SettlePage> {
       'cashname': userName,
       'serverid': serverId,
       'servername': serverName,
+      // 营业员：对齐 smdcapp DealSaleBeanUtil.getSaleMasterBean 从桌台 tmp 带出，
+      // 后端 saleflow 按 marketingid 匹配提成规则并写 t_marketing_commission_flow
+      'marketingid': hasTable ? (tmp?['marketingid']?.toString() ?? '') : '',
+      'marketingname': hasTable ? (tmp?['marketingname']?.toString() ?? '') : '',
+      // 预订提成关联单号：桌台由预订开台写入 tmp.ydbillno 时随流水回传（后端据此计算预订提成）
+      if ((tmp?['ydbillno']?.toString() ?? '').isNotEmpty)
+        'ydbillno': tmp!['ydbillno'],
       'vipid': _member?.vipid ?? '',
       'vipno': _member?.vipno ?? '',
       'vipname': _member?.vipname ?? '',
@@ -3416,8 +3428,23 @@ class _SettlePageState extends State<SettlePage> {
       isDark: isDark,
       title: '暂结',
       value: _isZanjie,
-      onChanged: (bool val) => setState(() => _isZanjie = val),
+      onChanged: (bool val) {
+        setState(() => _isZanjie = val);
+        _recalcServiceAmtForZanjieChange();
+      },
     );
+  }
+
+  /// 暂结开关切换后 withFornowFlag 变化，同步重算服务费基数与应付
+  Future<void> _recalcServiceAmtForZanjieChange() async {
+    final int feeSeq = ++_serviceFeeSeq;
+    final double serviceAmt = await _calcServiceAmtForVipType(_memberVipType);
+    if (!mounted || feeSeq != _serviceFeeSeq) return;
+    setState(() {
+      _applyServiceAmtChange(serviceAmt);
+      _recalcTotals();
+      _applyRounding();
+    });
   }
 
   /// 打印单据开关（对齐 smdcapp ll_dy：SETTLE_DY 记忆，下次结账沿用）

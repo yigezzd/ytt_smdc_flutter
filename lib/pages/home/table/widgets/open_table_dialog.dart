@@ -45,6 +45,10 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
   String _serverId = '';
   String _serverName = '系统管理员';
 
+  /// 营业员（开关开启时可选择，默认空，对齐 smdcapp marketingid/marketingname 初始空串）
+  String _marketingId = '';
+  String _marketingName = '';
+
   /// 附加费选项与当前选中项（对齐 smdcapp TableOpenBottomV2Dialog.getFjf：
   /// 列表恒含首项"无"，点击 tv_fjf 总是展开选项列表）
   List<_FjfOption> _fjfOptions =
@@ -99,6 +103,27 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
     } catch (e) {
       // 加载失败时保持默认"无"，但点击仍展开列表（对齐 smdcapp 点击总是响应）
       debugPrint('附加费选项加载失败: $e');
+    }
+  }
+
+  /// 选择营业员（对齐 smdcapp TableOpenBottomV2Dialog 营业员面板：
+  /// 数据源为本机同步表 t_user_salesperson，回填 userid->marketingid、name->marketingname）
+  Future<void> _onPickMarketing() async {
+    final Waiter? picked = await DishWaiterSheet.show(
+      context,
+      dishName: widget.table.name,
+      currentWaiter: _marketingName,
+      titlePrefix: '选择营业员',
+      searchHint: '搜索营业员',
+      emptyText: '暂无营业员数据',
+      customLoader: (String cond) =>
+          OrderRepository.fetchMarketingWaiters(cond: cond),
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _marketingId = picked.userid;
+        _marketingName = picked.name;
+      });
     }
   }
 
@@ -215,6 +240,8 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
             'personnum': _personNum,
             'serverid': _serverId,
             'servername': _serverName,
+            'marketingid': _marketingId,
+            'marketingname': _marketingName,
             'remark': _remarkController.text.trim(),
             'tablename': widget.table.name,
             'billtype': 7,
@@ -239,6 +266,8 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
             'tablecode': widget.table.code,
             'serverid': _serverId,
             'servername': _serverName,
+            'marketingid': _marketingId,
+            'marketingname': _marketingName,
             'remark': _remarkController.text.trim(),
             'localbillno': billNo,
             'additionid': _fjfId,
@@ -264,6 +293,13 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
       if (data is Map<String, dynamic>) {
         final Map<String, dynamic> newTmp = Map<String, dynamic>.from(data);
         newTmp['tablestatus'] = 1;
+        // 营业员：后台暂未回传时沿用本次提交值，避免本地 tmp 丢失（对齐 smdcapp）
+        if ((newTmp['marketingid']?.toString() ?? '').isEmpty) {
+          newTmp['marketingid'] = _marketingId;
+        }
+        if ((newTmp['marketingname']?.toString() ?? '').isEmpty) {
+          newTmp['marketingname'] = _marketingName;
+        }
         updatedTableJson['tmp'] = newTmp;
         updatedTableJson['tablestatus'] = '1';
       }
@@ -417,6 +453,37 @@ class _OpenTableDialogState extends State<OpenTableDialog> {
                 ),
               ),
             ),
+            if (ParamsSpUtils.isShowMarketing()) ...<Widget>[
+              const SizedBox(height: 12),
+              // 营业员（本机开关 setting_open_table_marketing 开启时展示，对齐 smdcapp）
+              _buildRow(
+                label: '营业员：',
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _onPickMarketing,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _marketingName.isNotEmpty ? _marketingName : '请选择',
+                        style: TextStyle(
+                          fontSize: 14,
+                          color: _marketingName.isNotEmpty
+                              ? (isDark ? Colors.white : const Color(0xFF1D2129))
+                              : const Color(0xFFC9CDD4),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(
+                        Icons.chevron_right,
+                        size: 18,
+                        color: isDark ? Colors.white54 : const Color(0xFF86909C),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
             if (_showFjf) ...<Widget>[
               const SizedBox(height: 12),
               // 附加费（对齐 smdcapp：OpenTableAmtFlag=1 时展示，可点击选择）

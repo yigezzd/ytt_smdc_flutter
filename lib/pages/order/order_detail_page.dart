@@ -108,6 +108,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
   // ═══════ 价格信息（对齐 smdcapp showAllPriceInfo） ═══════
   double _dishAmt = 0; // 菜品费
   double _serviceAmt = 0; // 服务费
+  int _serviceFeeSeq = 0; // 服务费异步计算序号，防止旧结果覆盖新结果
   double _lowAmt = 0; // 低消
   double _disAmt = 0; // 优惠合计
   double _payAmt = 0; // 待支付
@@ -494,6 +495,7 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     bool forceRecalc = false,
     bool fromMaster = false,
   }) async {
+    final int reqSeq = ++_serviceFeeSeq;
     final Map<String, dynamic>? tmpRaw =
         widget.tableJson?['tmp'] as Map<String, dynamic>?;
     final String tableTypeId = tmpRaw?['tabletypeid']?.toString() ??
@@ -512,13 +514,19 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       vipType: vipType,
       tableType: svcType,
       servicediscount: _servicediscount,
+      withFornowFlag: false,
     );
+    if (!mounted || reqSeq != _serviceFeeSeq) return;
     if (localFee == null) return;
-    // 已预结(3)桌台非最终结算时本地固定/按人服务费算为 0，不得用本地 0 覆盖服务端已确认的服务费
-    // （最终结算由结账页按 withFornowFlag=true 重新计收）
+    // 已预结(3)桌台非最终结算时（withFornowFlag=false）本地算出的固定/按人为 0、按金额为未暂结部分费用，
+    // 都不能覆盖服务端已确认的服务费；最终结算由结账页重算。仅手动指定服务费（serviceamtByHand）允许覆盖。
     final int tablestatus = _toInt(tmpRaw?['tablestatus']);
-    if (tablestatus == 3 && localFee == 0 && _serviceAmt != 0) {
-      return;
+    if (tablestatus == 3) {
+      final dynamic handRaw = tmpRaw?['serviceamtByHand'];
+      final bool hasHandFee = handRaw != null &&
+          handRaw.toString().trim().isNotEmpty &&
+          _toDouble(handRaw) != -1;
+      if (!hasHandFee) return;
     }
     if (!forceRecalc && fromMaster) {
       if (_serviceAmt == 0 && localFee != 0) _serviceAmt = localFee;
@@ -1683,6 +1691,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'personnum': tmp?['personnum']?.toString() ?? widget.persons.toString(),
       'serverid': widget.serverId.isNotEmpty ? widget.serverId : (tmp?['serverid']?.toString() ?? ''),
       'servername': _serverName,
+      'marketingid': tmp?['marketingid']?.toString() ?? '',
+      'marketingname': tmp?['marketingname']?.toString() ?? '',
       'vipid': _member?.vipid ?? (tmp?['vipid']?.toString() ?? ''),
       'vipno': _member?.vipno ?? (tmp?['vipno']?.toString() ?? ''),
       'vipname': _member?.vipname ?? (tmp?['vipname']?.toString() ?? ''),
@@ -1716,6 +1726,9 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
     tmpCopy['vipno'] = master['vipno'];
     tmpCopy['vipname'] = master['vipname'];
     tmpCopy['vipmobile'] = master['vipmobile'];
+    tmpCopy['marketingid'] = master['marketingid'] ?? tmpCopy['marketingid'];
+    tmpCopy['marketingname'] =
+        master['marketingname'] ?? tmpCopy['marketingname'];
     master['tmp'] = tmpCopy;
   }
 
@@ -2916,6 +2929,8 @@ class _OrderDetailPageState extends State<OrderDetailPage> {
       'personnum': newTmp['personnum']?.toString() ?? '',
       'serverid': newTmp['serverid']?.toString() ?? '',
       'servername': newTmp['servername']?.toString() ?? '',
+      'marketingid': newTmp['marketingid']?.toString() ?? '',
+      'marketingname': newTmp['marketingname']?.toString() ?? '',
       'vipid': newTmp['vipid']?.toString() ?? '',
       'vipno': newTmp['vipno']?.toString() ?? '',
       'vipname': newTmp['vipname']?.toString() ?? '',

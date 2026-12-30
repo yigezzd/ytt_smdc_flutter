@@ -452,16 +452,22 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
           if (mounted) {
             setState(_applyNthDiscount);
           }
-        } else {
+        } else if (rawList == null || rawList is List) {
           FileLogWriter.instance.writeToFile(
               '已下单加载: ${useMaster ? '主设备' : '云服务'} '
               'data.detailList为空 rawKeys=${data.keys.join(',')}',
               tag: '已下单加载');
+          _orderedRawRows.clear();
           setState(() {
             _orderedMaxSeq = 0;
             _orderedLoaded = true;
             _orderedItems.clear();
           });
+        } else {
+          // detailList 类型异常（非 List 且非 null）时不标记为已加载成功，避免把异常当成「无已下单 seq=0」
+          FileLogWriter.instance.writeToFile(
+              '已下单加载: detailList类型异常(${rawList.runtimeType})，不更新已加载标记',
+              tag: '已下单加载');
         }
       } else {
         FileLogWriter.instance
@@ -532,9 +538,7 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
           showError: false,
         ).timeout(const Duration(seconds: 8));
       } else {
-        final Map<String, dynamic>? tmp = widget.tableJson?['tmp'] as Map<String, dynamic>?;
-        String saleid = tmp?['saleid']?.toString() ?? '';
-        if (saleid.isEmpty) saleid = widget.saleid;
+        final String saleid = _lockSaleid;
         if (saleid.isEmpty) return 0;
         resp = await requestForm(
           HttpApi.getSaleTmpDetail,
@@ -849,6 +853,9 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
           resp.containsKey('Success') ? resp['Success'] == true : (resp['retcode'] == 0);
 
       if (success) {
+        // 同步本页最大已下单 seq 缓存：即使下单后实时查询失败回退缓存，也能基于本次 submitSeq 继续递增
+        _orderedMaxSeq = submitSeq;
+        _orderedLoaded = true;
         Toast.show('下单成功');
         _logAction('下单成功');
         // 对齐 smdcapp OrderProcessor：下单成功后按本批新明细回写沽清数量（异步，失败不阻断）
@@ -1406,6 +1413,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       if (tmp['servername'] != null) {
         master['servername'] = tmp['servername'].toString();
       }
+      master['marketingid'] = tmp['marketingid']?.toString() ?? '';
+      master['marketingname'] = tmp['marketingname']?.toString() ?? '';
       // 对齐 smdcapp: billtype 从 tmp 取（tmp.billtype），无则默认7
       if (tmp['billtype'] != null) {
         master['billtype'] = tmp['billtype'];
@@ -1964,6 +1973,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
     'createtime',
     'updatetime',
     'appVersionName',
+    'marketingid',
+    'marketingname',
   };
 
   /// 构建主设备模式下单的 PCMasterBean JSON
@@ -2089,6 +2100,8 @@ class _OrderConfirmPageState extends State<OrderConfirmPage> with SingleTickerPr
       if (tmp['servername'] != null) {
         tableMaster['servername'] = tmp['servername'].toString();
       }
+      tableMaster['marketingid'] = tmp['marketingid']?.toString() ?? '';
+      tableMaster['marketingname'] = tmp['marketingname']?.toString() ?? '';
       if (tmp['tabletypeid'] != null) {
         tableMaster['tabletypeid'] = tmp['tabletypeid'].toString();
       }

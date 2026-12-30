@@ -33,6 +33,7 @@ class _ParamSettingPageState extends State<ParamSettingPage> {
   bool _reweigh = false;         // 称重二次确认（MMKV WeightTwoConfirm 字符串 "0"/"1"）
   bool _kqZj = false;            // 开启暂结（MMKV KQ_ZJ）
   bool _lockTable = false;       // 启用锁台（MMKV ClockTableFlag 字符串 "0"/"1"）
+  bool _showMarketing = false;   // 开台选择营业员（本机 setting_open_table_marketing，默认关闭）
   bool _qyPrint = false;         // 接单打印聚合码（MMKV qy_print 字符串 "0"/"1"）
   bool _showWaiter = false;      // 显示服务员（MMKV setting_ShowWaiter）
   bool _productScans = false;    // 扫码点餐（MMKV setting_product_is_scans）
@@ -60,6 +61,7 @@ class _ParamSettingPageState extends State<ParamSettingPage> {
     _kqZj = SpUtil.getBool('KQ_ZJ') ?? false;
     // 对齐 smdcapp ConstantSetKey.QY_ST = "ClockTableFlag"
     _lockTable = (SpUtil.getString('ClockTableFlag') ?? '0') == '1';
+    _showMarketing = SpUtil.getBool(Constant.settingOpenTableMarketing, defValue: false) ?? false;
     _qyPrint = (SpUtil.getString('qy_print') ?? '0') == '1';
     // 对齐 smdcapp SpUtils: setting_ShowWaiter / setting_product_is_scans / ...
     _showWaiter = SpUtil.getBool('setting_ShowWaiter') ?? false;
@@ -139,6 +141,13 @@ class _ParamSettingPageState extends State<ParamSettingPage> {
     _syncSetParams('9', <String, String>{'ClockTableFlag': v ? '1' : '0'})
         .then((_) => Toast.show('保存成功'))
         .catchError((_) => Toast.show('保存失败'));
+  }
+
+  /// 开台选择营业员（对齐 smdcapp SettingActivity.cl_marketing：
+  /// 仅本机持久化 setting_open_table_marketing，默认关闭，不同步服务端）
+  void _toggleShowMarketing(bool v) {
+    setState(() => _showMarketing = v);
+    SpUtil.putBool(Constant.settingOpenTableMarketing, v);
   }
 
   void _toggleQyPrint(bool v) {
@@ -239,6 +248,7 @@ class _ParamSettingPageState extends State<ParamSettingPage> {
           const SizedBox(height: 12),
           _buildSection('桌台设置', [
             _buildSwitchItem('启用锁台', _lockTable, _toggleLockTable),
+            _buildSwitchItem('开台选择营业员', _showMarketing, _toggleShowMarketing),
           ]),
           const SizedBox(height: 12),
           _buildSection('显示设置', [

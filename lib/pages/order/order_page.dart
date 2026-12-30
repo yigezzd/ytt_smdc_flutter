@@ -1060,6 +1060,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
       if (tmp['servername'] != null) {
         master['servername'] = tmp['servername'].toString();
       }
+      master['marketingid'] = tmp['marketingid']?.toString() ?? '';
+      master['marketingname'] = tmp['marketingname']?.toString() ?? '';
       if (tmp['tabletypeid'] != null) {
         master['tabletypeid'] = tmp['tabletypeid'].toString();
       }
@@ -2905,6 +2907,10 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     final String serverId = _serverId;
     String serverName = _serverName.isNotEmpty ? _serverName : '系统管理员';
     String selectedServerId = serverId;
+    String marketingId =
+        widget.tableJson?['tmp']?['marketingid']?.toString() ?? '';
+    String marketingName =
+        widget.tableJson?['tmp']?['marketingname']?.toString() ?? '';
     bool submitting = false;
 
     showModalBottomSheet<void>(
@@ -3045,6 +3051,64 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
                       ),
                     ],
                   ),
+                  if (ParamsSpUtils.isShowMarketing()) ...<Widget>[
+                    const SizedBox(height: 16),
+                    // 营业员（本机开关 setting_open_table_marketing 开启时展示）
+                    Row(
+                      children: <Widget>[
+                        Text('营业员：',
+                            style: TextStyle(
+                                fontSize: 15,
+                                color: isDark
+                                    ? Colors.white70
+                                    : const Color(0xFF4E5969))),
+                        const SizedBox(width: 8),
+                        GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () async {
+                            final Waiter? picked = await DishWaiterSheet.show(
+                              ctx,
+                              dishName: widget.tableName,
+                              currentWaiter: marketingName,
+                              titlePrefix: '选择营业员',
+                              searchHint: '搜索营业员',
+                              emptyText: '暂无营业员数据',
+                              customLoader: (String cond) => OrderRepository
+                                  .fetchMarketingWaiters(cond: cond),
+                            );
+                            if (picked != null) {
+                              setSheetState(() {
+                                marketingId = picked.userid;
+                                marketingName = picked.name;
+                              });
+                            }
+                          },
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: <Widget>[
+                              Text(
+                                marketingName.isNotEmpty ? marketingName : '请选择',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  color: marketingName.isNotEmpty
+                                      ? (isDark
+                                          ? Colors.white
+                                          : const Color(0xFF1D2129))
+                                      : const Color(0xFFC9CDD4),
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Icon(Icons.chevron_right,
+                                  size: 18,
+                                  color: isDark
+                                      ? Colors.white54
+                                      : const Color(0xFF86909C)),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   // 附加费（对齐 smdcapp 修改模式：OpenTableAmtFlag=1 时只读展示）
                   if (additionName.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 16),
@@ -3175,11 +3239,22 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
                                     remark: remarkCtrl.text.trim(),
                                     serverId: selectedServerId,
                                     serverName: serverName,
+                                    marketingId: marketingId,
+                                    marketingName: marketingName,
                                   );
                                   if (!ctx.mounted) return;
                                   setSheetState(() => submitting = false);
                                   if (success) {
                                     Navigator.of(sheetCtx).pop();
+                                    final Map<String, dynamic>? localTmp =
+                                        widget.tableJson?['tmp']
+                                            as Map<String, dynamic>?;
+                                    localTmp?['marketingid'] = marketingId;
+                                    localTmp?['marketingname'] = marketingName;
+                                    localTmp?['serverid'] = selectedServerId;
+                                    localTmp?['servername'] = serverName;
+                                    localTmp?['personnum'] = personNum;
+                                    localTmp?['remark'] = remarkCtrl.text.trim();
                                     // 更新页面状态（对齐 smdcapp 回调中更新 tvPeople）
                                     setState(() {
                                       _persons = personNum;
@@ -3269,6 +3344,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
         'cashname': '',
         'serverid': '',
         'servername': '',
+        'marketingid': '',
+        'marketingname': '',
         'machno': '',
         'takeouttype': 0,
         'localbillno': '',
@@ -3537,6 +3614,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     'createtime',
     'updatetime',
     'appVersionName',
+    'marketingid',
+    'marketingname',
   };
 
   /// smdcapp TableInfoBean 定义的 masterTmpDto 外层字段白名单。
@@ -3611,6 +3690,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
     required String remark,
     required String serverId,
     required String serverName,
+    required String marketingId,
+    required String marketingName,
   }) async {
     try {
       final bool useMaster = ConnectionManager.pcAlive;
@@ -3637,6 +3718,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
             : _defaultTmp();
         tmp['serverid'] = serverId;
         tmp['servername'] = serverName;
+        tmp['marketingid'] = marketingId;
+        tmp['marketingname'] = marketingName;
         tmp['remark'] = remark;
         tmp['personnum'] = personNum;
         tableBean['tmp'] = tmp;
@@ -3670,6 +3753,8 @@ class _OrderPageState extends State<OrderPage> with TickerProviderStateMixin {
             'unitableid': '',
             'serverid': serverId,
             'servername': serverName,
+            'marketingid': marketingId,
+            'marketingname': marketingName,
             'tablename': widget.tableName,
             'printtype': '-1',
           },

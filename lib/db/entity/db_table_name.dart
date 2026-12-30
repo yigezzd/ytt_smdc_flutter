@@ -61,6 +61,7 @@ class DbTableName {
   static const String tBiParameter = 't_bi_parameter';
   static const String tBiReasonInfo = 't_bi_reason_info';
   static const String tReserveMaster = 't_reserve_master';
+  static const String tUserSalesperson = 't_user_salesperson';
 
   /// 全部后台数据表（与 [TableDownloadManager.tableRemarkMap] 的 key 完全一致）
   static const List<String> backendTables = <String>[
@@ -104,5 +105,6 @@ class DbTableName {
     tProductEat,
     tEatGroup,
     tEatInfo,
+    tUserSalesperson,
   ];
 }

@@ -471,6 +471,8 @@ class TableOpsHelper {
         'unitableid': tmp?['unitableid']?.toString() ?? '',
         'serverid': tmp?['serverid']?.toString() ?? '',
         'servername': tmp?['servername']?.toString() ?? '',
+        'marketingid': tmp?['marketingid']?.toString() ?? '',
+        'marketingname': tmp?['marketingname']?.toString() ?? '',
         'tablename': newTableName,
         'printtype': '18',
       });

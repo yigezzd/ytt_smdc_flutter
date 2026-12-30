@@ -40,6 +40,8 @@ class EditTableInfoSheet extends StatefulWidget {
     required this.serverName,
     this.additionId = '',
     this.tableJson,
+    this.marketingId,
+    this.marketingName,
   });
 
   final String saleid;
@@ -54,6 +56,8 @@ class EditTableInfoSheet extends StatefulWidget {
   /// 开台附加费ID（对齐 smdcapp tmp.additionid，仅展示不可改）
   final String additionId;
   final Map<String, dynamic>? tableJson;
+  final String? marketingId;
+  final String? marketingName;
 
   /// 显示弹窗并执行修改，返回是否成功
   static Future<bool> show(BuildContext context, {
@@ -67,6 +71,8 @@ class EditTableInfoSheet extends StatefulWidget {
     required String serverName,
     String additionId = '',
     Map<String, dynamic>? tableJson,
+    String? marketingId,
+    String? marketingName,
   }) async {
     final bool? result = await showModalBottomSheet<bool>(
       context: context,
@@ -83,6 +89,8 @@ class EditTableInfoSheet extends StatefulWidget {
         serverName: serverName,
         additionId: additionId,
         tableJson: tableJson,
+        marketingId: marketingId,
+        marketingName: marketingName,
       ),
     );
     return result ?? false;
@@ -97,6 +105,8 @@ class _EditTableInfoSheetState extends State<EditTableInfoSheet> {
   late TextEditingController _remarkCtrl;
   late String _serverId;
   late String _serverName;
+  late String _marketingId;
+  late String _marketingName;
   bool _submitting = false;
 
   /// 开台附加费名称（来自本地桌台类型表，有配置时展示且不可改）
@@ -116,6 +126,14 @@ class _EditTableInfoSheetState extends State<EditTableInfoSheet> {
     _serverId = widget.serverId;
     _serverName =
         widget.serverName.isNotEmpty ? widget.serverName : '系统管理员';
+    // 营业员：初始从桌台 tmp 回填；即便本机开关关闭，提交时仍按原值带回，不抹掉其它端选择的值
+    final Map<String, dynamic> tmp =
+        widget.tableJson?['tmp'] as Map<String, dynamic>? ??
+            <String, dynamic>{};
+    _marketingId =
+        widget.marketingId ?? tmp['marketingid']?.toString() ?? '';
+    _marketingName =
+        widget.marketingName ?? tmp['marketingname']?.toString() ?? '';
     _loadAddition();
   }
 
@@ -285,6 +303,41 @@ class _EditTableInfoSheetState extends State<EditTableInfoSheet> {
               ),
             ],
           ),
+          if (ParamsSpUtils.isShowMarketing()) ...<Widget>[
+            const SizedBox(height: 16),
+            // 营业员（本机开关开启时展示，可修改；对齐 smdcapp TableOpenBottomV2Dialog 修改模式）
+            Row(
+              children: <Widget>[
+                Text('营业员：',
+                    style: TextStyle(
+                        fontSize: 15,
+                        color: isDark ? Colors.white70 : const Color(0xFF4E5969))),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _onPickMarketing,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(
+                        _marketingName.isNotEmpty ? _marketingName : '请选择',
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: _marketingName.isNotEmpty
+                              ? (isDark ? Colors.white : const Color(0xFF1D2129))
+                              : const Color(0xFFC9CDD4),
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                      Icon(Icons.chevron_right,
+                          size: 18,
+                          color: isDark ? Colors.white54 : const Color(0xFF86909C)),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 16),
           // 附加费（对齐 smdcapp TableOpenBottomV2Dialog：OpenTableAmtFlag=1 时展示，只读）
           if (_showAddition && _additionReady) ...<Widget>[
@@ -443,6 +496,25 @@ class _EditTableInfoSheetState extends State<EditTableInfoSheet> {
     );
   }
 
+  Future<void> _onPickMarketing() async {
+    final Waiter? waiter = await DishWaiterSheet.show(
+      context,
+      dishName: widget.tableName,
+      currentWaiter: _marketingName,
+      titlePrefix: '选择营业员',
+      searchHint: '搜索营业员',
+      emptyText: '暂无营业员数据',
+      customLoader: (String cond) =>
+          OrderRepository.fetchMarketingWaiters(cond: cond),
+    );
+    if (waiter != null && mounted) {
+      setState(() {
+        _marketingId = waiter.userid;
+        _marketingName = waiter.name;
+      });
+    }
+  }
+
   /// 提交修改（对齐 smdcapp updateMasterTmp）
   Future<void> _submit() async {
     final int personNum = int.tryParse(_personCtrl.text.trim()) ?? 0;
@@ -470,6 +542,8 @@ class _EditTableInfoSheetState extends State<EditTableInfoSheet> {
         vipmobile: tmp['vipmobile']?.toString() ?? '',
         masterDevice: ConnectionManager.pcAlive,
         tableJson: widget.tableJson,
+        marketingid: _marketingId,
+        marketingname: _marketingName,
       );
       if (!mounted) return;
       Toast.show('修改成功');

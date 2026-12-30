@@ -1848,15 +1848,29 @@ class DishWaiterSheet extends StatefulWidget {
     super.key,
     required this.dishName,
     this.currentWaiter = '',
+    this.titlePrefix = '选择服务员',
+    this.searchHint = '搜索服务员',
+    this.emptyText = '暂无服务员数据',
+    this.customLoader,
   });
 
   final String dishName;
   final String currentWaiter;
 
+  /// 以下文案与 customLoader 仅用于复用为营业员选择弹窗，默认不影响原服务员逻辑
+  final String titlePrefix;
+  final String searchHint;
+  final String emptyText;
+  final Future<List<Waiter>> Function(String cond)? customLoader;
+
   static Future<Waiter?> show(
     BuildContext context, {
     required String dishName,
     String currentWaiter = '',
+    String titlePrefix = '选择服务员',
+    String searchHint = '搜索服务员',
+    String emptyText = '暂无服务员数据',
+    Future<List<Waiter>> Function(String cond)? customLoader,
   }) {
     return showModalBottomSheet<Waiter>(
       context: context,
@@ -1865,6 +1879,10 @@ class DishWaiterSheet extends StatefulWidget {
       builder: (_) => DishWaiterSheet(
         dishName: dishName,
         currentWaiter: currentWaiter,
+        titlePrefix: titlePrefix,
+        searchHint: searchHint,
+        emptyText: emptyText,
+        customLoader: customLoader,
       ),
     );
   }
@@ -1898,7 +1916,9 @@ class _DishWaiterSheetState extends State<DishWaiterSheet> {
       setState(() => _loading = true);
     }
     try {
-      final List<Waiter> list = await OrderRepository.fetchWaiters(cond: cond);
+      final List<Waiter> list = widget.customLoader != null
+          ? await widget.customLoader!(cond)
+          : await OrderRepository.fetchWaiters(cond: cond);
       if (!mounted) return;
       setState(() {
         _waiters = list;
@@ -1944,7 +1964,7 @@ class _DishWaiterSheetState extends State<DishWaiterSheet> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    '选择服务员--${widget.dishName}',
+                    '${widget.titlePrefix}--${widget.dishName}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1974,7 +1994,7 @@ class _DishWaiterSheetState extends State<DishWaiterSheet> {
                 color: isDark ? Colors.white : const Color(0xFF1D2129),
               ),
               decoration: InputDecoration(
-                hintText: '搜索服务员',
+                hintText: widget.searchHint,
                 hintStyle: TextStyle(
                   fontSize: 14,
                   color: isDark ? const Color(0xFF666666) : const Color(0xFFC9CDD4),
@@ -2022,7 +2042,7 @@ class _DishWaiterSheetState extends State<DishWaiterSheet> {
                 padding: const EdgeInsets.symmetric(vertical: 30),
                 child: Center(
                   child: Text(
-                    '暂无服务员数据',
+                    widget.emptyText,
                     style: TextStyle(
                       fontSize: 13,
                       color: isDark ? const Color(0xFF999999) : const Color(0xFF86909C),

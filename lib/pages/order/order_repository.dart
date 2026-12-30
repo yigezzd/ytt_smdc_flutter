@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter_deer/db/dao/user_salesperson_dao.dart';
+import 'package:flutter_deer/db/entity/user_salesperson_entity.dart';
 import 'package:flutter_deer/net/connection_manager.dart';
 import 'package:flutter_deer/net/http_api.dart';
 import 'package:flutter_deer/net/http_helper.dart';
@@ -1602,6 +1604,17 @@ class OrderRepository {
     return <Waiter>[];
   }
 
+  /// 获取本店启用中的营业员列表（数据源为本地 tabledown 表 t_user_salesperson，
+  /// 对齐 smdcapp TableOpenBottomV2Dialog.getMarketingTableInfo：映射 userid/code/name 复用 Waiter）
+  static Future<List<Waiter>> fetchMarketingWaiters({String cond = ''}) async {
+    final List<UserSalespersonEntity> list =
+        await UserSalespersonDao.instance.getEnableList(cond: cond);
+    return list
+        .map((UserSalespersonEntity e) =>
+            Waiter(userid: e.userid, name: e.name, code: e.code))
+        .toList();
+  }
+
   /// 获取全局做法（公共做法）列表
   ///
   /// 对齐 smdcapp ProductHelper.createCookGroupInfo(0, null) + ProductCookDao.queryCookAll：
@@ -1879,13 +1892,15 @@ class OrderRepository {
     required String vipmobile,
     bool masterDevice = false,
     Map<String, dynamic>? tableJson,
+    String? marketingid,
+    String? marketingname,
   }) async {
     if (masterDevice) {
       // 主设备模式：对齐 smdcapp PCTableChangeVTO { masterTmpDto: tableInfo }
       final Map<String, dynamic> tmp = Map<String, dynamic>.from(
           tableJson?['tmp'] as Map<String, dynamic>? ?? <String, dynamic>{});
       // 对齐 smdcapp objectClone 逻辑：克隆 table 后同步更新 tmp 的
-      // personnum/remark/serverid/servername 四个字段（修改开台信息/服务员生效）
+      // personnum/remark/serverid/servername 等字段（修改开台信息/服务员生效）
       final int? personNum = int.tryParse(personnum);
       if (personNum != null) {
         tmp['personnum'] = personNum;
@@ -1893,6 +1908,11 @@ class OrderRepository {
       tmp['remark'] = remark;
       tmp['serverid'] = serverid;
       tmp['servername'] = servername;
+      // 营业员：改人数/绑会员/改服务员时同步回传，避免后台按"没传"把开台选的营业员清掉
+      tmp['marketingid'] =
+          marketingid ?? tmp['marketingid']?.toString() ?? '';
+      tmp['marketingname'] =
+          marketingname ?? tmp['marketingname']?.toString() ?? '';
       tmp['vipid'] = vipid;
       tmp['vipno'] = vipno;
       tmp['vipname'] = vipname;
@@ -1924,6 +1944,9 @@ class OrderRepository {
         'personnum': personnum,
         'serverid': serverid,
         'servername': servername,
+        'marketingid': marketingid ?? tmp['marketingid']?.toString() ?? '',
+        'marketingname':
+            marketingname ?? tmp['marketingname']?.toString() ?? '',
         'vipid': vipid,
         'vipno': vipno,
         'vipname': vipname,

@@ -86,6 +86,7 @@ class Constant {
   static const String machClienttype = 'mach_clienttype';               // 客户端类型
 
   /// 结账页开关（对齐 smdcapp Constant.SETTLE_DY / SETTLE_ZJ / SETTLE_YJ）
+  static const String settingOpenTableMarketing = 'setting_open_table_marketing'; // 开台选择营业员（本机生效，默认关闭，对齐 smdcapp）
   static const String settleDy = 'SETTLE_DY'; // 打印结账小票
   static const String settleZj = 'SETTLE_ZJ'; // 整单暂结
   static const String settleYj = 'SETTLE_YJ'; // 结账打印押金

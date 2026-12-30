@@ -8,7 +8,7 @@ import 'package:sqflite/sqflite.dart';
 /// 仅 iOS/Android 使用：Web 平台通过 CashReconService 的 kIsWeb 分支隔离，
 /// 本类在 Web 上不执行任何操作（sqflite 仅 import 不会崩溃）。
 ///
-/// - 库名 catering.db（对齐 YttPhone DB_NAME），version 2，onCreate 建全部 15 张表
+/// - 库名 catering.db（对齐 YttPhone DB_NAME），版本见 [dbVersion]，onCreate 建全部表
 /// - 通用执行器对齐 SqlActuatorUtils：queryList/queryOne/insert/batchInsert
 ///   （insert 按表 PRAGMA 列名动态取值，多余键忽略；null/空串 → ''、数字原样）
 /// - 退出登录时 clearAll() 清空全部业务表
@@ -20,7 +20,7 @@ class AppDatabase {
   /// 数据库文件名（对齐 YttPhone DB_NAME）
   static const String dbName = 'catering.db';
 
-  static const int dbVersion = 3;
+  static const int dbVersion = 4;
 
   Database? _db;
 
@@ -66,6 +66,7 @@ class AppDatabase {
     for (final String sql in _createTableSqls) {
       await db.execute(sql);
     }
+    await db.execute(_tUserSalespersonIndexSql);
   }
 
   /// 版本升级：v1 → v2 补齐 t_must_product 的 smdcapp MustProduct 字段
@@ -90,6 +91,22 @@ class AppDatabase {
       // （此前 _createTableSqls 漏建该表，数据交换写入与附加费查询均报 no such table
       //  → 开台弹窗附加费选项为空、点击无响应；升级后由数据交换补充数据）
       await db.execute(_tTableTypeSql);
+    }
+    if (oldVersion < 4) {
+      // v3 → v4 对齐 smdcapp 营业员功能（MIGRATION_36_37 / MIGRATION_37_38）：
+      // t_sale_master 增加 marketingid/marketingname，新增营业员表 t_user_salesperson
+      for (final String sql in <String>[
+        'ALTER TABLE t_sale_master ADD COLUMN marketingid TEXT',
+        'ALTER TABLE t_sale_master ADD COLUMN marketingname TEXT',
+      ]) {
+        try {
+          await db.execute(sql);
+        } catch (_) {
+          // 列已存在时忽略
+        }
+      }
+      await db.execute(_tUserSalespersonSql);
+      await db.execute(_tUserSalespersonIndexSql);
     }
   }
 
@@ -140,7 +157,7 @@ class AppDatabase {
       for (final String col in columns) {
         row[col] = _normalize(map[col], numeric: numericColumns.contains(col));
       }
-      batch.insert(table, row);
+      batch.insert(table, row, conflictAlgorithm: ConflictAlgorithm.replace);
     }
     await batch.commit(noResult: true);
   }
@@ -255,8 +272,25 @@ class AppDatabase {
     )
     ''';
 
+  /// 营业员表（对齐 smdcapp UserSalesperson.kt + DbManager MIGRATION_37_38）
+  static const String _tUserSalespersonSql = '''
+    CREATE TABLE IF NOT EXISTS t_user_salesperson (
+      id INTEGER PRIMARY KEY,
+      spid INTEGER, sid INTEGER, userid TEXT, code TEXT, name TEXT, mobile TEXT,
+      status INTEGER, stopflag INTEGER,
+      createid TEXT, createname TEXT, createtime TEXT,
+      updateid TEXT, updatename TEXT, updatetime TEXT, remark TEXT
+    )
+    ''';
+
+  static const String _tUserSalespersonIndexSql = '''
+    CREATE INDEX IF NOT EXISTS index_user_salesperson
+    ON t_user_salesperson (spid, sid, status, userid)
+    ''';
+
   /// 建表 SQL（字段对齐 YttPhone room/entity，全部小写）
   static const List<String> _createTableSqls = <String>[
+    _tUserSalespersonSql,
     // ──────────── 销售（对齐 SaleMaster.java）────────────
     '''
     CREATE TABLE t_sale_master (
@@ -271,7 +305,7 @@ class AppDatabase {
       opertime TEXT, retailamt REAL, changeamt REAL, paywayname TEXT, roundamt REAL,
       dockerid INTEGER, billflag INTEGER, lowamt REAL, qty REAL, serviceamt REAL,
       takecode TEXT, cashname TEXT, servername TEXT, tablename TEXT, operremark TEXT,
-      printnumber INTEGER, wmorderid TEXT
+      printnumber INTEGER, wmorderid TEXT, marketingid TEXT, marketingname TEXT
     )
     ''',
     // ──────────── 销售支付（对齐 SalePayway.java）────────────
